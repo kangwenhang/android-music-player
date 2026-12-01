@@ -1833,8 +1833,11 @@ public class MainActivity extends AppCompatActivity {
 
     /** 弹出设置菜单:均衡器 / 服务器设置 / 界面主题 / 自动播放 / 时长过滤 / 刷新列表 / 屏幕信息 / 清除缓存 / 关于 */
     private void showSettingsMenu() {
+        LoudnessNormalizer ln = MusicDataHolder.getInstance().getLoudnessNormalizer();
         final String[] itemTexts = {
             "均衡器", "服务器设置",
+            "音量均衡: " + ((ln != null && ln.isEnabled())
+                    ? "开启(" + ln.getStrength() + "%)" : "关闭"),
             "界面主题: " + ThemeManager.modeName(ThemeManager.getMode(this)),
             "自动播放: " + (navidromeConfig.isAutoPlay() ? "开启" : "关闭"),
             "时长过滤设置", "刷新歌曲列表", "屏幕分辨率与DPI", "清除列表缓存", "关于"
@@ -1844,7 +1847,7 @@ public class MainActivity extends AppCompatActivity {
         // 【2026-10-04 v5.7.369】▭(U+25AD)车机实测无字形(用户截图空白),换 GB2312
         // 一级符号 □(U+25A1);ⓘ(U+24D8)同属非 GB2312 高危字形,预防性换字母 i。
         // 「昼」为 GB2312 一级汉字,字形零风险(◐/☀ 这类符号车机字体未实测)。
-        final String[] itemIcons = {"♪", "☁", "昼", "▶", "⌛", "↻", "□", "✕", "i"};
+        final String[] itemIcons = {"♪", "☁", "♫", "昼", "▶", "⌛", "↻", "□", "✕", "i"};
 
         // 自定义 Adapter:图标 + 文字 + 箭头
         ArrayAdapter<String> adapter = new ArrayAdapter<String>(
@@ -1888,24 +1891,157 @@ public class MainActivity extends AppCompatActivity {
                     needReload = true;
                     startActivity(new Intent(MainActivity.this, ServerSettingsActivity.class));
                 } else if (which == 2) {
-                    showThemeDialog();
+                    showLoudnessDialog();
                 } else if (which == 3) {
-                    showAutoPlayDialog();
+                    showThemeDialog();
                 } else if (which == 4) {
-                    showDurationFilterDialog();
+                    showAutoPlayDialog();
                 } else if (which == 5) {
-                    refreshMusicList();
+                    showDurationFilterDialog();
                 } else if (which == 6) {
-                    showScreenInfoDialog();
+                    refreshMusicList();
                 } else if (which == 7) {
-                    showClearCacheDialog();
+                    showScreenInfoDialog();
                 } else if (which == 8) {
+                    showClearCacheDialog();
+                } else if (which == 9) {
                     showAboutDialog();
                 }
             }
         });
 
         showDialogFull(dialog);
+    }
+
+    /**
+     * 音量均衡(响度统一)设置对话框。
+     * 读取歌曲内嵌的 ReplayGain 标签,把过响的歌压下来,避免切歌忽大忽小。
+     * 只压不抬(原生 setVolume 不能放大),偏轻的歌保持原音量。
+     */
+    private void showLoudnessDialog() {
+        final LoudnessNormalizer ln = MusicDataHolder.getInstance().getLoudnessNormalizer();
+        if (ln == null) {
+            Toast.makeText(this, "音量均衡未初始化", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final SubDialog sd = createSubDialog("♫", "音量均衡");
+        final Dialog[] dRef = new Dialog[1];
+        dRef[0] = sd.dialog;
+
+        sd.body.addView(createInfoCard(
+                "自动平衡各首歌的音量,切歌不再忽大忽小。\n"
+                + "读取歌曲里的 ReplayGain 响度标签,只压低过响的歌(不会放大导致破音)。\n"
+                + "曲库可用 foobar2000 等工具批量写入 ReplayGain 标签;无标签的歌保持原音量。"));
+
+        // ---------- 开关 ----------
+        final String[] onOff = {"开启", "关闭"};
+        final boolean[] onOffVal = {true, false};
+        for (int i = 0; i < onOff.length; i++) {
+            final int index = i;
+            final boolean selected = (ln.isEnabled() == onOffVal[i]);
+            sd.body.addView(createSelectRow(onOff[i], selected, new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    ln.setEnabled(onOffVal[index]);
+                    // 立即把新开关应用到正在播放的歌(无需切歌)
+                    applyLoudnessToCurrentPlayer();
+                    Toast.makeText(MainActivity.this,
+                            "音量均衡已" + onOff[index], Toast.LENGTH_SHORT).show();
+                    dRef[0].dismiss();
+                }
+            }));
+        }
+
+        // ---------- 强度 ----------
+        if (ln.isEnabled()) {
+            TextView tvStrength = new TextView(this);
+            tvStrength.setText("均衡强度(当前 " + ln.getStrength() + "%):");
+            tvStrength.setTextColor(getResources().getColor(R.color.text_primary));
+            tvStrength.setTextSize(18);
+            tvStrength.setPadding(24, 16, 24, 4);
+            sd.body.addView(tvStrength);
+
+            final int[] strengths = {100, 75, 50, 25};
+            for (final int s : strengths) {
+                sd.body.addView(createSelectRow(s + "%", ln.getStrength() == s,
+                        new View.OnClickListener() {
+                            @Override
+                            public void onClick(View v) {
+                                ln.setStrength(s);
+                                applyLoudnessToCurrentPlayer();
+                                Toast.makeText(MainActivity.this,
+                                        "均衡强度设为 " + s + "%", Toast.LENGTH_SHORT).show();
+                                dRef[0].dismiss();
+                            }
+                        }));
+            }
+        }
+
+        // ---------- 清缓存 ----------
+        Button btnClear = createDialogButton("清除响度缓存", false);
+        btnClear.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                ln.clearAll();
+                Toast.makeText(MainActivity.this, "响度缓存已清除", Toast.LENGTH_SHORT).show();
+                dRef[0].dismiss();
+            }
+        });
+        sd.buttons.addView(btnClear);
+
+        Button btnClose = createDialogButton("关闭", false);
+        btnClose.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { dRef[0].dismiss(); }
+        });
+        sd.buttons.addView(btnClose);
+
+        showDialogFull(sd.dialog);
+    }
+
+    /**
+     * 创建一行"选择项"视图(选中圆点 + 文字),供音量均衡等设置复用。
+     * 与 showAutoPlayDialog 里的行样式一致。
+     */
+    private View createSelectRow(String text, boolean selected, View.OnClickListener onClick) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(28, 22, 28, 22);
+        row.setBackgroundResource(R.drawable.bg_dialog_option);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowLp.bottomMargin = 12;
+        row.setLayoutParams(rowLp);
+
+        TextView dot = new TextView(this);
+        dot.setText(selected ? "●" : "○");
+        dot.setTextSize(22);
+        dot.setTextColor(selected
+                ? getResources().getColor(R.color.accent)
+                : getResources().getColor(R.color.pager_dot_off));
+        dot.setPadding(0, 0, 18, 0);
+
+        TextView label = new TextView(this);
+        label.setText(text);
+        label.setTextColor(getResources().getColor(R.color.text_primary));
+        label.setTextSize(20);
+        label.setLayoutParams(new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+
+        row.addView(dot);
+        row.addView(label);
+        row.setOnClickListener(onClick);
+        return row;
+    }
+
+    /** 把当前生效的响度增益立即应用到正在播放的 MediaPlayer */
+    private void applyLoudnessToCurrentPlayer() {
+        if (service == null) {
+            return;
+        }
+        service.applyLoudnessNow();
     }
 
     /** 自动播放设置对话框(全屏美化) */
@@ -2995,6 +3131,18 @@ public class MainActivity extends AppCompatActivity {
      *
      * 注意:缓存加载和 MediaStore 扫描都在后台线程,避免阻塞主线程导致点击无响应
      */
+    /**
+     * 后台预读列表里所有歌的 ReplayGain 标签(音量均衡用)。
+     * 列表加载完成后调用,低优先级线程慢慢读,不阻塞秒开;
+     * 用户点歌时缓存已就绪,主线程零文件 IO。
+     */
+    private void prewarmLoudness() {
+        LoudnessNormalizer ln = MusicDataHolder.getInstance().getLoudnessNormalizer();
+        if (ln != null) {
+            ln.prewarm(new ArrayList<MusicBean>(musicList));
+        }
+    }
+
     private void loadMusic() {
         DownloadDiag.listDiag("[BUILD] 321 diag-enabled (含可见行 dump + 模式切换清池滚顶)");
         final String syncPath = navidromeConfig.getCloudDir();
@@ -3047,6 +3195,7 @@ public class MainActivity extends AppCompatActivity {
                             dedupeMusicList();
                             adapter.setData(musicList);
                             updateCount();
+                            prewarmLoudness();
                             if (musicList.isEmpty()) {
                                 tvEmpty.setVisibility(View.VISIBLE);
                                 tvEmpty.setText("未找到音乐\n请在设置中配置服务器并同步");
@@ -3090,6 +3239,7 @@ public class MainActivity extends AppCompatActivity {
                             localMusicCache.forceSaveAsync(musicList);
                             adapter.setData(musicList);
                             updateCount();
+                            prewarmLoudness();
                             tvEmpty.setVisibility(View.GONE);
                             // 设置播放列表(service 可能还没绑定,onServiceConnected 会再设一次)
                             if (service != null && !service.isPlaying()) {
@@ -3125,6 +3275,7 @@ public class MainActivity extends AppCompatActivity {
                         dedupeMusicList();
                         adapter.setData(musicList);
                         updateCount();
+                        prewarmLoudness();
 
                         if (musicList.isEmpty()) {
                             tvEmpty.setVisibility(View.VISIBLE);

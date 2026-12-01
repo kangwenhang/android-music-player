@@ -37,6 +37,13 @@
 - **自定义预设**:保存/删除个人调节方案
 - **单曲 EQ 绑定**:为每首歌绑定独立均衡器设置,切歌自动恢复
 - 底部控制栏 EQ 快捷按钮,实时显示当前模式
+- **音量均衡(响度统一)**:读取歌曲内嵌 ReplayGain 标签,把过响的歌压下来,切歌不再忽大忽小;
+  - 只压不抬:原生 `setVolume` 不能放大,偏轻的歌保持原音量,不会破音
+  - 均衡强度可调(25%/50%/75%/100%),设置项在"设置 → 音量均衡"
+  - 增益按歌曲缓存(内存 + SharedPreferences),切歌零文件 IO;无标签的歌不处理
+  - **列表加载后台预读**:loadMusic 列表就绪后用低优先级单线程批量读标签(代次 token 防堆积),
+    用户点歌时缓存 100% 命中,主线程彻底零文件 IO;批量写盘一次提交,不逐首 apply
+  - 曲库可用 foobar2000 等工具批量写入 ReplayGain 标签(MP3 的 TXXX / FLAC 的 Vorbis Comment)
 
 ### 界面与歌词
 - **歌词叠加在封面上**(封面放大模糊作为底色背景,歌词在上)
@@ -160,6 +167,23 @@
 - **local-test 分支**:测试版,`assembleDebug`(性能监控开启,便于卡顿分析),推送后自动构建并创建预发布(Pre-release)
 - 版本号基于 git tag,正式版如 `v7.1`,预发布如 `v7.0.498-pre`
 - CI 构建 versionCode 使用 `GITHUB_RUN_NUMBER + 100000`,跨分支单调递增,确保可覆盖安装
+
+### v7.2 更新内容(local-test)
+
+本版本主线是**音量均衡(响度统一)**:
+
+- **新增音量均衡**:读取歌曲内嵌 ReplayGain 响度标签,按 dB 差值换算播放音量,把过响的歌压下来,
+  切歌不再忽大忽小;只压不抬(原生 `setVolume` 不能放大),偏轻的歌保持原音量,不破音
+  - `ReplayGainReader`:只读文件头解析 MP3 的 ID3v2 `TXXX:REPLAYGAIN_TRACK_GAIN` 与
+    FLAC/OGG 的 Vorbis Comment,复用 `EmbeddedLyricsExtractor` 的反同步/synchsafe 解析思路,
+    零音频解码开销
+  - `LoudnessNormalizer`:增益按歌曲 key 内存 + SharedPreferences 缓存,切歌零文件 IO;
+    强度可调(25/50/75/100%),无标签的歌中性处理;列表加载后后台低优先级批量预读标签,
+    点歌时缓存已就绪,主线程零 IO,批量写盘一次提交;调试日志用 BuildConfig.DEBUG 控制,
+    正式版零日志开销
+  - `MusicService`:播放时应用增益到 `setVolume`;ducking 压低/恢复改为叠加在本曲目标音量上,
+    不再写死 1.0;设置里改开关/强度立即对正在播放的歌生效
+  - 设置入口"设置 → 音量均衡",支持开关、强度、清除响度缓存
 
 ### v7.1 更新内容(正式版)
 

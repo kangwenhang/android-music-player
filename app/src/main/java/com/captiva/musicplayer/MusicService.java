@@ -122,6 +122,11 @@ public class MusicService extends Service {
     // 均衡器
     private EqualizerManager equalizerManager;
 
+    /** 响度统一(切歌忽大忽小):读取 ReplayGain 标签换算播放音量;null=功能未初始化 */
+    private LoudnessNormalizer loudnessNormalizer;
+    /** 当前歌曲的目标音量(响度均衡系数),ducking 恢复时还原到这个值而非 1.0 */
+    private float currentTargetVolume = 1.0f;
+
     // 主线程 Handler(用于异步歌词加载后更新 UI)
     private final android.os.Handler mainHandler = new android.os.Handler();
 
@@ -308,6 +313,9 @@ public class MusicService extends Service {
         equalizerManager.setContext(this);
         equalizerManager.initSilent();
         MusicDataHolder.getInstance().setEqualizerManager(equalizerManager);
+        // 响度统一:初始化管理器并注册到全局,供设置界面读写开关/强度
+        loudnessNormalizer = new LoudnessNormalizer(this);
+        MusicDataHolder.getInstance().setLoudnessNormalizer(loudnessNormalizer);
         // 恢复上次播放模式
         NavidromeConfig config = new NavidromeConfig(this);
         // 一次性迁移:旧的"播放时自动缓存=关"重置为开(与 MainActivity 幂等,双保险)
@@ -337,10 +345,14 @@ public class MusicService extends Service {
             public void onAudioFocusChange(int focusChange) {
                 switch (focusChange) {
                     case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
-                        // 导航播报(可压低):降低音量到 20%
+                        // 导航播报(可压低):在本曲目标音量(已含响度均衡)基础上再降到 20%
                         if (player != null && isPrepared && player.isPlaying()) {
-                            ducked = true;
-                            player.setVolume(0.2f, 0.2f);
+                            if (!ducked) {
+                                volumeBeforeDuck = currentTargetVolume;
+                                ducked = true;
+                            }
+                            player.setVolume(volumeBeforeDuck * 0.2f,
+                                    volumeBeforeDuck * 0.2f);
                         }
                         break;
 
@@ -356,11 +368,11 @@ public class MusicService extends Service {
                         break;
 
                     case AudioManager.AUDIOFOCUS_GAIN:
-                        // 焦点恢复:先还原音量
+                        // 焦点恢复:还原到本曲目标音量(含响度均衡系数),而非固定的 1.0
                         if (ducked) {
                             ducked = false;
                             if (player != null && isPrepared) {
-                                player.setVolume(1.0f, 1.0f);
+                                player.setVolume(currentTargetVolume, currentTargetVolume);
                             }
                         }
                         // 如果是因失去焦点而暂停的,自动恢复播放
@@ -475,6 +487,24 @@ public class MusicService extends Service {
             return playList.get(currentIndex);
         }
         return null;
+    }
+
+    /**
+     * 立即把当前响度均衡设置应用到正在播放的歌(设置界面改开关/强度后调用,
+     * 无需切歌即可听到效果)。ducking 期间不覆盖压低音量。
+     */
+    public void applyLoudnessNow() {
+        if (player == null || !isPrepared || ducked) {
+            return;
+        }
+        MusicBean bean = getCurrentMusic();
+        currentTargetVolume = (loudnessNormalizer != null)
+                ? loudnessNormalizer.getVolume(bean) : 1.0f;
+        try {
+            player.setVolume(currentTargetVolume, currentTargetVolume);
+        } catch (Exception e) {
+            Log.w(TAG, "applyLoudnessNow failed", e);
+        }
     }
 
     public boolean isPlaying() {
@@ -1355,8 +1385,12 @@ public class MusicService extends Service {
                         }
                         // 请求音频焦点(导航播报时系统才能压低音乐音量)
                         requestAudioFocus();
-                        // 确保音量正常(可能之前 ducking 后未恢复)
-                        mp.setVolume(1.0f, 1.0f);
+                        // 响度统一:算出本曲的目标音量并应用(读 ReplayGain 标签,
+                        // 只压不抬;未开功能/无标签时返回 1.0,不影响原播放)
+                        currentTargetVolume = (loudnessNormalizer != null)
+                                ? loudnessNormalizer.getVolume(currentBean) : 1.0f;
+                        mp.setVolume(currentTargetVolume, currentTargetVolume);
+                        ducked = false;   // 新歌开始,清掉上一首遗留的 ducking 状态
                         mp.start();
                         // 起播成功:连续失败计数清零(熔断只针对连续失败)
                         consecutiveFailSkips = 0;
@@ -2266,6 +2300,10 @@ public class MusicService extends Service {
         }
         if (equalizerManager != null) {
             equalizerManager.release();
+        }
+        // 停止音量均衡的后台预读线程,避免泄漏
+        if (loudnessNormalizer != null) {
+            loudnessNormalizer.shutdown();
         }
         // 取消所有未完成的歌词加载任务,避免Service销毁后线程继续运行
         lyricsExecutor.shutdownNow();

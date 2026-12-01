@@ -13,6 +13,8 @@ public class MusicDataHolder {
 
     private final List<MusicBean> musicList = new ArrayList<>();
     private EqualizerManager equalizerManager;
+    /** 响度统一(切歌音量一致),由 MusicService 初始化并注册 */
+    private LoudnessNormalizer loudnessNormalizer;
     /** 当前数据源(Navidrome 或飞牛音乐),业务层只依赖接口 */
     private MusicSourceApi musicSourceApi;
     private boolean navidromeEnabled = false;
@@ -43,6 +45,14 @@ public class MusicDataHolder {
 
     public void setEqualizerManager(EqualizerManager manager) {
         this.equalizerManager = manager;
+    }
+
+    public LoudnessNormalizer getLoudnessNormalizer() {
+        return loudnessNormalizer;
+    }
+
+    public void setLoudnessNormalizer(LoudnessNormalizer normalizer) {
+        this.loudnessNormalizer = normalizer;
     }
 
     public MusicSourceApi getMusicSourceApi() {
