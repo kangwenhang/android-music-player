@@ -199,10 +199,12 @@
 - **修复:飞牛中继"登录风暴"导致卡顿**:`ServerStatusMonitor` 每分钟心跳原调 `ping()`,
   而 `ping()` 会清空 token 强制重新登录 —— 中继链路上每 60 秒一次完整 TLS 握手+POST,
   造成界面卡顿。新增 `MusicSourceApi.pingLight()`(默认等同 ping),`FnMusicApi` 覆盖为
-  `ensureToken()!=null`(token 在则零请求复用,真正失效由业务请求的 tokenExpired 分支兜底重登),
-  心跳改调 pingLight;设置页"测试连接"仍用 ping() 强制重登。
-  逆向飞牛 App 1.1.2 证实其设计是"登录一次+token 复用+仅过期重登"(`heartbeatInterval`/
-  `heartbeatTimeout`/`token expired`),本修复与其一致。
+  **token 复用 + 轻量 GET `/user/me` 探测**(实测该端点返回 code=0 + 用户信息,响应极小):
+  token 在就不再登录,但每次心跳发一个真实请求,右上角状态如实反映连通性;
+  token 失效(99999/120001)才清掉待业务请求重登。心跳改调 pingLight;
+  设置页"测试连接"仍用 ping() 强制重登。
+  逆向飞牛 App 1.1.2 证实其设计是"登录一次+token 复用+仅过期重登+心跳探测"(`heartbeatInterval`/
+  `heartbeatTimeout`/`token expired`/`userToken`),本修复与其一致。
 
 ### v7.1 更新内容(正式版)
 

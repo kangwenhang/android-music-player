@@ -515,20 +515,43 @@ public class FnMusicApi implements MusicSourceApi {
     }
 
     /**
-     * 轻量心跳检测:只确认 token 可用,不做强制重新登录。
+     * 轻量心跳检测:发一个最小的真实网络请求(/user/me),让右上角状态反映真实连通性。
      *
-     * 与 ping() 的区别:ping() 每次清空 token 强制登录(设置页"测试连接"需要),
+     * 与 ping() 的区别:ping() 每次清空 token 强制重新登录(设置页"测试连接"需要),
      * 但 ServerStatusMonitor 每分钟心跳若也这么做,就是"登录风暴"——
      * 中继链路上每 60 秒一次完整 TLS 握手 + POST,既慢又占资源,还会造成界面卡顿。
      *
-     * ensureToken() 本身在 token 已存在时直接返回缓存值(零网络请求),
-     * 只在首次登录或 5 秒冷却过后才真正发请求,所以它天然适合做心跳。
-     * 真正的 token 失效由每次业务请求的 tokenExpired 分支自动重登兜底,
-     * 心跳不必重复做这件事。
+     * 这里:ensureToken() 有 token 时直接复用(不重新登录),只发一个轻量 GET。
+     * 用底层 httpGet 而非 requestJsonGet —— 后者在 token 失效时会自动重登,
+     * 心跳里不需要重复做这件事(业务请求的 tokenExpired 分支会兜底),
+     * 心跳只如实报告"这次请求通不通"。
      */
     @Override
     public boolean pingLight() {
-        return ensureToken() != null;
+        if (ensureToken() == null) {
+            return false;
+        }
+        try {
+            String resp = httpGet("/user/me", null);
+            if (resp == null) {
+                return false;   // 网络不通/超时 → 状态变 RETRYING,右上角如实显示
+            }
+            JSONObject root = new JSONObject(resp);
+            int code = root.optInt("code", -1);
+            if (code == 0) {
+                return true;
+            }
+            // token 失效(99999/120001):清掉让下次业务请求重登;本次如实报离线
+            if (code == 99999 || code == 120001) {
+                Log.w(TAG, "pingLight token 失效 code=" + code + ",清 token 待重登");
+                userToken = null;
+                lastLoginAttemptMs = 0;
+            }
+            return false;
+        } catch (Exception e) {
+            Log.w(TAG, "pingLight failed: " + e.getMessage());
+            return false;
+        }
     }
 
     @Override
