@@ -169,10 +169,10 @@
 
 - **main 分支**:正式版,`assembleRelease`(BuildConfig.DEBUG=false,性能监控关闭),推送后自动构建并创建 GitHub Release
 - **local-test 分支**:测试版,`assembleDebug`(性能监控开启,便于卡顿分析),推送后自动构建并创建预发布(Pre-release)
-- 版本号基于 git tag,正式版如 `v7.1`,预发布如 `v7.0.498-pre`
+- 版本号基于 git tag,正式版如 `v7.4`,预发布如 `v7.1.505-pre`
 - CI 构建 versionCode 使用 `GITHUB_RUN_NUMBER + 100000`,跨分支单调递增,确保可覆盖安装
 
-### v7.2 更新内容(local-test)
+### v7.4 更新内容(正式版)
 
 本版本主线是**音量均衡(响度统一)**:
 
@@ -193,8 +193,6 @@
   - `MusicService`:播放时应用增益到 `setVolume`;ducking 压低/恢复改为叠加在本曲目标音量上,
     不再写死 1.0;设置里改开关立即对正在播放的歌生效
   - 设置入口"设置 → 音量均衡",只有开关一个选项,另有扫描失败列表与清除缓存入口
-
-### v7.2 附带修复
 
 - **修复:飞牛中继"登录风暴"导致卡顿**:`ServerStatusMonitor` 每分钟心跳原调 `ping()`,
   而 `ping()` 会清空 token 强制重新登录 —— 中继链路上每 60 秒一次完整 TLS 握手+POST,
