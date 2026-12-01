@@ -40,14 +40,10 @@ public class LoudnessNormalizer {
     private static final String TAG = "LoudnessNorm";
     private static final String PREFS = "loudness_norm";
     private static final String KEY_ENABLED = "enabled";
-    private static final String KEY_STRENGTH = "strength";   // 强度 0~100
     private static final String KEY_GAIN_PREFIX = "gain_";    // gain_{songKey} = 标签 dB 浮点
     private static final String KEY_RMS_PREFIX = "rms_";      // rms_{songKey} = 客户端扫描 dB 浮点
     /** 扫描失败标记:fail_{songKey} = "标题|路径",记下来给设置页查看,且避免反复重扫 */
     private static final String KEY_FAIL_PREFIX = "fail_";
-
-    /** 默认目标:应用 100% 的 ReplayGain 衰减 */
-    private static final int DEFAULT_STRENGTH = 100;
 
     private final SharedPreferences prefs;
     /** 内存缓存:songKey → ReplayGain 标签 dB(含"无标签"标记 Float.NaN) */
@@ -189,7 +185,7 @@ public class LoudnessNormalizer {
         prewarmExecutor.shutdownNow();
     }
 
-    // ==================== 开关 / 强度 ====================
+    // ==================== 开关 ====================
 
     public boolean isEnabled() {
         return prefs.getBoolean(KEY_ENABLED, false);
@@ -197,21 +193,6 @@ public class LoudnessNormalizer {
 
     public void setEnabled(boolean on) {
         prefs.edit().putBoolean(KEY_ENABLED, on).apply();
-    }
-
-    /** 强度 0~100:100=完全按 ReplayGain 衰减,50=衰减一半 */
-    public int getStrength() {
-        return prefs.getInt(KEY_STRENGTH, DEFAULT_STRENGTH);
-    }
-
-    public void setStrength(int strength) {
-        if (strength < 0) {
-            strength = 0;
-        }
-        if (strength > 100) {
-            strength = 100;
-        }
-        prefs.edit().putInt(KEY_STRENGTH, strength).apply();
     }
 
     // ==================== 增益计算 ====================
@@ -234,12 +215,8 @@ public class LoudnessNormalizer {
             return 1.0f;
         }
 
-        // 按强度缩放衰减量:强度 100 用完整 dB,50 用一半 dB
-        float strength = getStrength() / 100f;
-        float effectiveDb = gainDb * strength;      // 仍是负值
-
-        // dB → 线性系数:10^(dB/20)
-        float volume = (float) Math.pow(10.0, effectiveDb / 20.0);
+        // dB → 线性系数:10^(dB/20)(固定用完整增益,不再提供强度选择)
+        float volume = (float) Math.pow(10.0, gainDb / 20.0);
         if (volume < 0.05f) {
             volume = 0.05f;   // 防止压到几乎听不见
         }

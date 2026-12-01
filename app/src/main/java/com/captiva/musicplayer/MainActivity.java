@@ -1837,8 +1837,7 @@ public class MainActivity extends AppCompatActivity {
         LoudnessNormalizer ln = MusicDataHolder.getInstance().getLoudnessNormalizer();
         final String[] itemTexts = {
             "均衡器", "服务器设置",
-            "音量均衡: " + ((ln != null && ln.isEnabled())
-                    ? "开启(" + ln.getStrength() + "%)" : "关闭"),
+            "音量均衡: " + ((ln != null && ln.isEnabled()) ? "开启" : "关闭"),
             "界面主题: " + ThemeManager.modeName(ThemeManager.getMode(this)),
             "自动播放: " + (navidromeConfig.isAutoPlay() ? "开启" : "关闭"),
             "时长过滤设置", "刷新歌曲列表", "屏幕分辨率与DPI", "清除列表缓存", "关于"
@@ -1951,31 +1950,6 @@ public class MainActivity extends AppCompatActivity {
                     dRef[0].dismiss();
                 }
             }));
-        }
-
-        // ---------- 强度 ----------
-        if (ln.isEnabled()) {
-            TextView tvStrength = new TextView(this);
-            tvStrength.setText("均衡强度(当前 " + ln.getStrength() + "%):");
-            tvStrength.setTextColor(getResources().getColor(R.color.text_primary));
-            tvStrength.setTextSize(18);
-            tvStrength.setPadding(24, 16, 24, 4);
-            sd.body.addView(tvStrength);
-
-            final int[] strengths = {100, 75, 50, 25};
-            for (final int s : strengths) {
-                sd.body.addView(createSelectRow(s + "%", ln.getStrength() == s,
-                        new View.OnClickListener() {
-                            @Override
-                            public void onClick(View v) {
-                                ln.setStrength(s);
-                                applyLoudnessToCurrentPlayer();
-                                Toast.makeText(MainActivity.this,
-                                        "均衡强度设为 " + s + "%", Toast.LENGTH_SHORT).show();
-                                dRef[0].dismiss();
-                            }
-                        }));
-            }
         }
 
         // ---------- 失败列表 / 清缓存 ----------

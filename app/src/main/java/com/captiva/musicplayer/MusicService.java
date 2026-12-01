@@ -313,7 +313,7 @@ public class MusicService extends Service {
         equalizerManager.setContext(this);
         equalizerManager.initSilent();
         MusicDataHolder.getInstance().setEqualizerManager(equalizerManager);
-        // 响度统一:初始化管理器并注册到全局,供设置界面读写开关/强度
+        // 响度统一:初始化管理器并注册到全局,供设置界面读写开关
         loudnessNormalizer = new LoudnessNormalizer(this);
         MusicDataHolder.getInstance().setLoudnessNormalizer(loudnessNormalizer);
         // 恢复上次播放模式
@@ -490,7 +490,7 @@ public class MusicService extends Service {
     }
 
     /**
-     * 立即把当前响度均衡设置应用到正在播放的歌(设置界面改开关/强度后调用,
+     * 立即把当前响度均衡设置应用到正在播放的歌(设置界面改开关后调用,
      * 无需切歌即可听到效果)。ducking 期间不覆盖压低音量。
      */
     public void applyLoudnessNow() {
