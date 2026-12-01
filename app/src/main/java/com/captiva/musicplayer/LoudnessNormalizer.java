@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.util.Log;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -42,6 +43,8 @@ public class LoudnessNormalizer {
     private static final String KEY_STRENGTH = "strength";   // 强度 0~100
     private static final String KEY_GAIN_PREFIX = "gain_";    // gain_{songKey} = 标签 dB 浮点
     private static final String KEY_RMS_PREFIX = "rms_";      // rms_{songKey} = 客户端扫描 dB 浮点
+    /** 扫描失败标记:fail_{songKey} = "标题|路径",记下来给设置页查看,且避免反复重扫 */
+    private static final String KEY_FAIL_PREFIX = "fail_";
 
     /** 默认目标:应用 100% 的 ReplayGain 衰减 */
     private static final int DEFAULT_STRENGTH = 100;
@@ -51,6 +54,8 @@ public class LoudnessNormalizer {
     private final Map<String, Float> gainCache = new ConcurrentHashMap<String, Float>();
     /** 内存缓存:songKey → 客户端 RMS 扫描 dB(仅无标签歌才有) */
     private final Map<String, Float> rmsCache = new ConcurrentHashMap<String, Float>();
+    /** 扫描失败集合:songKey → "标题|路径"(仅内存,持久化在 prefs 的 fail_ 条目) */
+    private final Map<String, String> failCache = new ConcurrentHashMap<String, String>();
 
     /** 后台预读线程:单线程 + 最低优先级,不抢 UI/播放线程 */
     private final ExecutorService prewarmExecutor;
@@ -71,6 +76,13 @@ public class LoudnessNormalizer {
                 gainCache.put(k.substring(KEY_GAIN_PREFIX.length()), (Float) e.getValue());
             } else if (k.startsWith(KEY_RMS_PREFIX)) {
                 rmsCache.put(k.substring(KEY_RMS_PREFIX.length()), (Float) e.getValue());
+            }
+        }
+        // 失败标记存的是 String,单独载入
+        for (Map.Entry<String, ?> e : all.entrySet()) {
+            if (e.getKey().startsWith(KEY_FAIL_PREFIX) && e.getValue() instanceof String) {
+                failCache.put(e.getKey().substring(KEY_FAIL_PREFIX.length()),
+                        (String) e.getValue());
             }
         }
         prewarmExecutor = Executors.newSingleThreadExecutor(new ThreadFactory() {
@@ -104,6 +116,10 @@ public class LoudnessNormalizer {
             String key = b.getCachedKey();
             String path = b.getData();
             if (key == null || path == null || path.length() == 0) {
+                continue;
+            }
+            // 扫过但失败的歌不再重扫,除非用户手动清了失败标记
+            if (failCache.containsKey(key)) {
                 continue;
             }
             Float tag = gainCache.get(key);
@@ -143,6 +159,13 @@ public class LoudnessNormalizer {
                                     pendingRms.put(key, db);
                                 }
                                 scanned++;
+                            } else {
+                                // 扫描失败:记标记,不再反复重扫;存"标题|路径"给设置页展示
+                                String desc = b.getTitle() + "|" + path;
+                                failCache.put(key, desc);
+                                synchronized (pendingFail) {
+                                    pendingFail.put(key, desc);
+                                }
                             }
                         }
                     } catch (Exception e) {
@@ -153,7 +176,8 @@ public class LoudnessNormalizer {
                 flushToPrefs();
                 if (BuildConfig.DEBUG) {
                     Log.d(TAG, "预读完成 " + pending.size() + " 首:标签 " + withTag
-                            + " 首, RMS 扫描 " + scanned + " 首(代次 " + gen + ")");
+                            + " 首, RMS 扫描 " + scanned + " 首, 失败 "
+                            + (pending.size() - withTag - scanned) + " 首(代次 " + gen + ")");
                 }
             }
         });
@@ -293,6 +317,8 @@ public class LoudnessNormalizer {
     private final Map<String, Float> pendingPersist = new ConcurrentHashMap<String, Float>();
     /** 预读期间累积的待写盘 RMS 扫描结果 */
     private final Map<String, Float> pendingRms = new ConcurrentHashMap<String, Float>();
+    /** 预读期间累积的待写盘失败标记:songKey → "标题|路径" */
+    private final Map<String, String> pendingFail = new ConcurrentHashMap<String, String>();
 
     private void flushToPrefs() {
         SharedPreferences.Editor ed = null;
@@ -314,6 +340,15 @@ public class LoudnessNormalizer {
                 pendingRms.clear();
             }
         }
+        synchronized (pendingFail) {
+            if (!pendingFail.isEmpty()) {
+                if (ed == null) ed = prefs.edit();
+                for (Map.Entry<String, String> e : pendingFail.entrySet()) {
+                    ed.putString(KEY_FAIL_PREFIX + e.getKey(), e.getValue());
+                }
+                pendingFail.clear();
+            }
+        }
         if (ed != null) {
             ed.apply();
         }
@@ -324,12 +359,78 @@ public class LoudnessNormalizer {
         if (bean == null) {
             return;
         }
-        String key = bean.getCachedKey();
-        if (key == null) {
+        clearKey(bean.getCachedKey());
+    }
+
+    /**
+     * 清除指定 songKey 的所有缓存(标签/RMS/失败标记)。
+     * 清掉后下次列表加载会重新处理这首歌。
+     */
+    public void clearKey(String key) {
+        if (key == null || key.length() == 0) {
             return;
         }
         gainCache.remove(key);
-        prefs.edit().remove(KEY_GAIN_PREFIX + key).apply();
+        rmsCache.remove(key);
+        failCache.remove(key);
+        SharedPreferences.Editor ed = prefs.edit();
+        ed.remove(KEY_GAIN_PREFIX + key);
+        ed.remove(KEY_RMS_PREFIX + key);
+        ed.remove(KEY_FAIL_PREFIX + key);
+        ed.apply();
+    }
+
+    /**
+     * 批量清除多个 songKey 的缓存。返回清除数量。
+     */
+    public int clearKeys(List<String> keys) {
+        if (keys == null || keys.isEmpty()) {
+            return 0;
+        }
+        SharedPreferences.Editor ed = prefs.edit();
+        for (String key : keys) {
+            if (key == null) {
+                continue;
+            }
+            gainCache.remove(key);
+            rmsCache.remove(key);
+            failCache.remove(key);
+            ed.remove(KEY_GAIN_PREFIX + key);
+            ed.remove(KEY_RMS_PREFIX + key);
+            ed.remove(KEY_FAIL_PREFIX + key);
+        }
+        ed.apply();
+        return keys.size();
+    }
+
+    /**
+     * 获取所有扫描失败的歌曲(供设置页展示)。
+     * @return songKey → "标题|路径" 的映射(按标题排序)
+     */
+    public Map<String, String> getFailures() {
+        Map<String, String> out = new LinkedHashMap<String, String>();
+        List<Map.Entry<String, String>> entries =
+                new ArrayList<Map.Entry<String, String>>(failCache.entrySet());
+        java.util.Collections.sort(entries, new java.util.Comparator<Map.Entry<String, String>>() {
+            @Override
+            public int compare(Map.Entry<String, String> a, Map.Entry<String, String> b) {
+                String ta = titleOf(a.getValue());
+                String tb = titleOf(b.getValue());
+                return ta.compareTo(tb);
+            }
+        });
+        for (Map.Entry<String, String> e : entries) {
+            out.put(e.getKey(), e.getValue());
+        }
+        return out;
+    }
+
+    private static String titleOf(String desc) {
+        if (desc == null) {
+            return "";
+        }
+        int i = desc.indexOf('|');
+        return i >= 0 ? desc.substring(0, i) : desc;
     }
 
     /** 清空所有增益缓存 */
@@ -337,16 +438,21 @@ public class LoudnessNormalizer {
         ++prewarmGeneration;   // 让在途预读批次作废
         gainCache.clear();
         rmsCache.clear();
+        failCache.clear();
         synchronized (pendingPersist) {
             pendingPersist.clear();
         }
         synchronized (pendingRms) {
             pendingRms.clear();
         }
+        synchronized (pendingFail) {
+            pendingFail.clear();
+        }
         SharedPreferences.Editor ed = prefs.edit();
         Map<String, ?> all = prefs.getAll();
         for (String k : all.keySet()) {
-            if (k.startsWith(KEY_GAIN_PREFIX) || k.startsWith(KEY_RMS_PREFIX)) {
+            if (k.startsWith(KEY_GAIN_PREFIX) || k.startsWith(KEY_RMS_PREFIX)
+                    || k.startsWith(KEY_FAIL_PREFIX)) {
                 ed.remove(k);
             }
         }

@@ -65,6 +65,7 @@ import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import javax.net.ssl.HttpsURLConnection;
@@ -1977,17 +1978,146 @@ public class MainActivity extends AppCompatActivity {
             }
         }
 
-        // ---------- 清缓存 ----------
-        Button btnClear = createDialogButton("清除响度缓存", false);
+        // ---------- 失败列表 / 清缓存 ----------
+        Button btnFailures = createDialogButton("扫描失败列表", false);
+        btnFailures.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dRef[0].dismiss();
+                showLoudnessFailures();
+            }
+        });
+        sd.buttons.addView(btnFailures);
+
+        Button btnClear = createDialogButton("清除全部缓存", false);
         btnClear.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 ln.clearAll();
-                Toast.makeText(MainActivity.this, "响度缓存已清除", Toast.LENGTH_SHORT).show();
+                Toast.makeText(MainActivity.this, "响度缓存已全部清除", Toast.LENGTH_SHORT).show();
                 dRef[0].dismiss();
             }
         });
         sd.buttons.addView(btnClear);
+
+        Button btnClose = createDialogButton("关闭", false);
+        btnClose.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { dRef[0].dismiss(); }
+        });
+        sd.buttons.addView(btnClose);
+
+        showDialogFull(sd.dialog);
+    }
+
+    /**
+     * 音量均衡 - 扫描失败列表。
+     * 长按进入多选,勾选后可批量清除失败标记(清掉后下次列表加载会重扫)。
+     */
+    private void showLoudnessFailures() {
+        final LoudnessNormalizer ln = MusicDataHolder.getInstance().getLoudnessNormalizer();
+        if (ln == null) {
+            Toast.makeText(this, "音量均衡未初始化", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final Map<String, String> failures = ln.getFailures();
+        final SubDialog sd = createSubDialog("✕", "扫描失败列表");
+        final Dialog[] dRef = new Dialog[1];
+        dRef[0] = sd.dialog;
+
+        if (failures.isEmpty()) {
+            sd.body.addView(createInfoCard("没有扫描失败的歌曲。"));
+        } else {
+            sd.body.addView(createInfoCard(
+                    "共 " + failures.size() + " 首扫描失败(格式不支持或解码出错)。\n"
+                    + "长按某行进入多选,勾选后可清除失败标记;\n"
+                    + "清除后下次打开 App 或刷新列表时会重新扫描。"));
+        }
+
+        // key 列表(与 failures 顺序一致)
+        final List<String> keys = new ArrayList<String>(failures.keySet());
+        final boolean[] checked = new boolean[keys.size()];
+        final boolean[] multiMode = {false};
+
+        final ListView lv = new ListView(this);
+        lv.setDivider(null);
+        lv.setDividerHeight(0);
+        lv.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
+        lv.setChoiceMode(ListView.CHOICE_MODE_NONE);
+
+        final android.widget.ArrayAdapter<String> adapter =
+                new android.widget.ArrayAdapter<String>(this,
+                        android.R.layout.simple_list_item_1, android.R.id.text1) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                TextView tv = (TextView) super.getView(position, convertView, parent);
+                String desc = failures.get(keys.get(position));
+                // 标题与路径分行显示
+                int bar = desc != null ? desc.indexOf('|') : -1;
+                String title = bar >= 0 ? desc.substring(0, bar) : (desc != null ? desc : "");
+                String path = bar >= 0 ? desc.substring(bar + 1) : "";
+                tv.setText(multiMode[0] ? (checked[position] ? "☑ " : "☐ ") + title
+                        : title + (path.length() > 0 ? "\n  " + path : ""));
+                tv.setTextColor(getResources().getColor(R.color.text_primary));
+                tv.setTextSize(18);
+                tv.setPadding(28, 18, 28, 18);
+                return tv;
+            }
+        };
+        lv.setAdapter(adapter);
+
+        lv.setOnItemLongClickListener(new android.widget.AdapterView.OnItemLongClickListener() {
+            @Override
+            public boolean onItemLongClick(android.widget.AdapterView<?> parent, View view,
+                                           int position, long id) {
+                if (keys.isEmpty()) {
+                    return true;
+                }
+                multiMode[0] = true;
+                checked[position] = !checked[position];
+                adapter.notifyDataSetChanged();
+                return true;
+            }
+        });
+        lv.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(android.widget.AdapterView<?> parent, View view,
+                                    int position, long id) {
+                if (!multiMode[0] || keys.isEmpty()) {
+                    return;
+                }
+                checked[position] = !checked[position];
+                adapter.notifyDataSetChanged();
+            }
+        });
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
+        lv.setLayoutParams(lp);
+        sd.body.addView(lv);
+
+        // 清除所选
+        Button btnClearSelected = createDialogButton("清除所选失败标记", true);
+        btnClearSelected.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                List<String> toClear = new ArrayList<String>();
+                for (int i = 0; i < checked.length; i++) {
+                    if (checked[i]) {
+                        toClear.add(keys.get(i));
+                    }
+                }
+                if (toClear.isEmpty()) {
+                    Toast.makeText(MainActivity.this, "请先长按选择歌曲", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                int n = ln.clearKeys(toClear);
+                Toast.makeText(MainActivity.this, "已清除 " + n + " 首,下次列表加载时重扫",
+                        Toast.LENGTH_SHORT).show();
+                dRef[0].dismiss();
+            }
+        });
+        sd.buttons.addView(btnClearSelected);
 
         Button btnClose = createDialogButton("关闭", false);
         btnClose.setOnClickListener(new View.OnClickListener() {
