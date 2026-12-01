@@ -146,7 +146,9 @@ public class ServerStatusMonitor {
                     });
                     return;
                 }
-                final boolean ok = apiRef.ping();
+                // 心跳用轻量检测:有 token 复用、不强制重新登录,避免每分钟登录风暴。
+                // FN 中继链路上完整登录要 TLS 握手+POST,每 60 秒一次既慢又占资源。
+                final boolean ok = apiRef.pingLight();
                 mainHandler.post(new Runnable() {
                     @Override
                     public void run() {

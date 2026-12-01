@@ -194,6 +194,16 @@
     不再写死 1.0;设置里改开关立即对正在播放的歌生效
   - 设置入口"设置 → 音量均衡",只有开关一个选项,另有扫描失败列表与清除缓存入口
 
+### v7.2 附带修复
+
+- **修复:飞牛中继"登录风暴"导致卡顿**:`ServerStatusMonitor` 每分钟心跳原调 `ping()`,
+  而 `ping()` 会清空 token 强制重新登录 —— 中继链路上每 60 秒一次完整 TLS 握手+POST,
+  造成界面卡顿。新增 `MusicSourceApi.pingLight()`(默认等同 ping),`FnMusicApi` 覆盖为
+  `ensureToken()!=null`(token 在则零请求复用,真正失效由业务请求的 tokenExpired 分支兜底重登),
+  心跳改调 pingLight;设置页"测试连接"仍用 ping() 强制重登。
+  逆向飞牛 App 1.1.2 证实其设计是"登录一次+token 复用+仅过期重登"(`heartbeatInterval`/
+  `heartbeatTimeout`/`token expired`),本修复与其一致。
+
 ### v7.1 更新内容(正式版)
 
 - **悬浮控制条整体放大 1/3**:封面 48→64dp、文字列 128→170dp(歌名 15→20sp)、

@@ -514,6 +514,23 @@ public class FnMusicApi implements MusicSourceApi {
         return ensureToken() != null;
     }
 
+    /**
+     * 轻量心跳检测:只确认 token 可用,不做强制重新登录。
+     *
+     * 与 ping() 的区别:ping() 每次清空 token 强制登录(设置页"测试连接"需要),
+     * 但 ServerStatusMonitor 每分钟心跳若也这么做,就是"登录风暴"——
+     * 中继链路上每 60 秒一次完整 TLS 握手 + POST,既慢又占资源,还会造成界面卡顿。
+     *
+     * ensureToken() 本身在 token 已存在时直接返回缓存值(零网络请求),
+     * 只在首次登录或 5 秒冷却过后才真正发请求,所以它天然适合做心跳。
+     * 真正的 token 失效由每次业务请求的 tokenExpired 分支自动重登兜底,
+     * 心跳不必重复做这件事。
+     */
+    @Override
+    public boolean pingLight() {
+        return ensureToken() != null;
+    }
+
     @Override
     public String getSourceType() {
         return MusicSourceFactory.TYPE_FNMUSIC;
