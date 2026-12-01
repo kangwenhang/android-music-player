@@ -40,14 +40,17 @@ public class LoudnessNormalizer {
     private static final String PREFS = "loudness_norm";
     private static final String KEY_ENABLED = "enabled";
     private static final String KEY_STRENGTH = "strength";   // 强度 0~100
-    private static final String KEY_GAIN_PREFIX = "gain_";    // gain_{songKey} = dB 浮点
+    private static final String KEY_GAIN_PREFIX = "gain_";    // gain_{songKey} = 标签 dB 浮点
+    private static final String KEY_RMS_PREFIX = "rms_";      // rms_{songKey} = 客户端扫描 dB 浮点
 
     /** 默认目标:应用 100% 的 ReplayGain 衰减 */
     private static final int DEFAULT_STRENGTH = 100;
 
     private final SharedPreferences prefs;
-    /** 内存缓存:songKey → ReplayGain dB(含"无标签"标记 Float.NaN) */
+    /** 内存缓存:songKey → ReplayGain 标签 dB(含"无标签"标记 Float.NaN) */
     private final Map<String, Float> gainCache = new ConcurrentHashMap<String, Float>();
+    /** 内存缓存:songKey → 客户端 RMS 扫描 dB(仅无标签歌才有) */
+    private final Map<String, Float> rmsCache = new ConcurrentHashMap<String, Float>();
 
     /** 后台预读线程:单线程 + 最低优先级,不抢 UI/播放线程 */
     private final ExecutorService prewarmExecutor;
@@ -60,9 +63,14 @@ public class LoudnessNormalizer {
         // 把持久化的增益载入内存缓存,避免切歌时读盘
         Map<String, ?> all = prefs.getAll();
         for (Map.Entry<String, ?> e : all.entrySet()) {
-            if (e.getKey().startsWith(KEY_GAIN_PREFIX) && e.getValue() instanceof Float) {
-                gainCache.put(e.getKey().substring(KEY_GAIN_PREFIX.length()),
-                        (Float) e.getValue());
+            String k = e.getKey();
+            if (!(e.getValue() instanceof Float)) {
+                continue;
+            }
+            if (k.startsWith(KEY_GAIN_PREFIX)) {
+                gainCache.put(k.substring(KEY_GAIN_PREFIX.length()), (Float) e.getValue());
+            } else if (k.startsWith(KEY_RMS_PREFIX)) {
+                rmsCache.put(k.substring(KEY_RMS_PREFIX.length()), (Float) e.getValue());
             }
         }
         prewarmExecutor = Executors.newSingleThreadExecutor(new ThreadFactory() {
@@ -87,7 +95,7 @@ public class LoudnessNormalizer {
             return;
         }
         final int gen = ++prewarmGeneration;
-        // 只挑未缓存 + 有本地路径的歌,避免重复读
+        // 挑需要处理的歌:没有有效标签 且 没有 RMS 结果 且 有本地路径
         final List<MusicBean> pending = new ArrayList<MusicBean>();
         for (MusicBean b : songs) {
             if (b == null) {
@@ -95,9 +103,13 @@ public class LoudnessNormalizer {
             }
             String key = b.getCachedKey();
             String path = b.getData();
-            if (key != null && !gainCache.containsKey(key)
-                    && path != null && path.length() > 0) {
-                pending.add(b);
+            if (key == null || path == null || path.length() == 0) {
+                continue;
+            }
+            Float tag = gainCache.get(key);
+            boolean hasTag = tag != null && !Float.isNaN(tag.floatValue());
+            if (!hasTag && !rmsCache.containsKey(key)) {
+                pending.add(b);   // 无标签、也没扫过 RMS → 需要处理
             }
         }
         if (pending.isEmpty()) {
@@ -107,15 +119,31 @@ public class LoudnessNormalizer {
             @Override
             public void run() {
                 android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_LOWEST);
-                int loaded = 0;
+                int withTag = 0;
+                int scanned = 0;
                 for (MusicBean b : pending) {
                     if (gen != prewarmGeneration) {
                         return;   // 已被更新的一批取代
                     }
+                    String key = b.getCachedKey();
                     try {
-                        // 只读标签填内存缓存,批量写盘(避免 800 次 apply 堆积)
+                        // 1) 先读内嵌 ReplayGain 标签(快,只读文件头)
                         if (readAndCache(b, true)) {
-                            loaded++;
+                            withTag++;
+                            continue;   // 有标签就不用解码扫描
+                        }
+                        // 2) 无标签的本地歌:解码前 30 秒算 RMS(后台,慢)
+                        String path = b.getData();
+                        if (key != null && path != null && path.length() > 0
+                                && !rmsCache.containsKey(key)) {
+                            float db = LoudnessScanner.scan(path);
+                            if (!Float.isNaN(db)) {
+                                rmsCache.put(key, Float.valueOf(db));
+                                synchronized (pendingRms) {
+                                    pendingRms.put(key, db);
+                                }
+                                scanned++;
+                            }
                         }
                     } catch (Exception e) {
                         // 单首失败不影响其余
@@ -124,8 +152,8 @@ public class LoudnessNormalizer {
                 // 整批结束一次性持久化
                 flushToPrefs();
                 if (BuildConfig.DEBUG) {
-                    Log.d(TAG, "预读完成 " + pending.size() + " 首,其中 " + loaded
-                            + " 首有标签(代次 " + gen + ")");
+                    Log.d(TAG, "预读完成 " + pending.size() + " 首:标签 " + withTag
+                            + " 首, RMS 扫描 " + scanned + " 首(代次 " + gen + ")");
                 }
             }
         });
@@ -216,8 +244,13 @@ public class LoudnessNormalizer {
         }
         // 缓存未命中:读标签填内存 + 即时写盘
         readAndCache(bean, false);
-        Float v = gainCache.get(key);
-        return v != null ? v.floatValue() : Float.NaN;
+        Float tag = gainCache.get(key);
+        if (tag != null && !Float.isNaN(tag.floatValue())) {
+            return tag.floatValue();   // 有 ReplayGain 标签,优先
+        }
+        // 无标签:回退到客户端 RMS 扫描结果(后台预读时算的)
+        Float rms = rmsCache.get(key);
+        return rms != null ? rms.floatValue() : Float.NaN;
     }
 
     /**
@@ -258,18 +291,31 @@ public class LoudnessNormalizer {
 
     /** 预读期间累积的待写盘增益;整批结束一次性 flush,避免逐首 apply */
     private final Map<String, Float> pendingPersist = new ConcurrentHashMap<String, Float>();
+    /** 预读期间累积的待写盘 RMS 扫描结果 */
+    private final Map<String, Float> pendingRms = new ConcurrentHashMap<String, Float>();
 
     private void flushToPrefs() {
+        SharedPreferences.Editor ed = null;
         synchronized (pendingPersist) {
-            if (pendingPersist.isEmpty()) {
-                return;
+            if (!pendingPersist.isEmpty()) {
+                ed = prefs.edit();
+                for (Map.Entry<String, Float> e : pendingPersist.entrySet()) {
+                    ed.putFloat(KEY_GAIN_PREFIX + e.getKey(), e.getValue().floatValue());
+                }
+                pendingPersist.clear();
             }
-            SharedPreferences.Editor ed = prefs.edit();
-            for (Map.Entry<String, Float> e : pendingPersist.entrySet()) {
-                ed.putFloat(KEY_GAIN_PREFIX + e.getKey(), e.getValue().floatValue());
+        }
+        synchronized (pendingRms) {
+            if (!pendingRms.isEmpty()) {
+                if (ed == null) ed = prefs.edit();
+                for (Map.Entry<String, Float> e : pendingRms.entrySet()) {
+                    ed.putFloat(KEY_RMS_PREFIX + e.getKey(), e.getValue().floatValue());
+                }
+                pendingRms.clear();
             }
+        }
+        if (ed != null) {
             ed.apply();
-            pendingPersist.clear();
         }
     }
 
@@ -290,13 +336,17 @@ public class LoudnessNormalizer {
     public void clearAll() {
         ++prewarmGeneration;   // 让在途预读批次作废
         gainCache.clear();
+        rmsCache.clear();
         synchronized (pendingPersist) {
             pendingPersist.clear();
+        }
+        synchronized (pendingRms) {
+            pendingRms.clear();
         }
         SharedPreferences.Editor ed = prefs.edit();
         Map<String, ?> all = prefs.getAll();
         for (String k : all.keySet()) {
-            if (k.startsWith(KEY_GAIN_PREFIX)) {
+            if (k.startsWith(KEY_GAIN_PREFIX) || k.startsWith(KEY_RMS_PREFIX)) {
                 ed.remove(k);
             }
         }

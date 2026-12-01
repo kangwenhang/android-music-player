@@ -43,7 +43,11 @@
   - 增益按歌曲缓存(内存 + SharedPreferences),切歌零文件 IO;无标签的歌不处理
   - **列表加载后台预读**:loadMusic 列表就绪后用低优先级单线程批量读标签(代次 token 防堆积),
     用户点歌时缓存 100% 命中,主线程彻底零文件 IO;批量写盘一次提交,不逐首 apply
-  - 曲库可用 foobar2000 等工具批量写入 ReplayGain 标签(MP3 的 TXXX / FLAC 的 Vorbis Comment)
+  - **无标签也能生效(客户端扫描)**:飞牛曲库实测无 ReplayGain 标签,`LoudnessScanner` 用
+    `MediaCodec` 解码前 30 秒 PCM 算 RMS 换算等效增益(API 16+ 数组式 buffer,兼容 API 17),
+    后台预读时对无标签歌自动扫描并缓存;曲库增减无需手动写标签,标签优先级高于扫描值
+  - 曲库也可用 foobar2000/rsgain 批量写入 ReplayGain 标签(MP3 的 TXXX / FLAC 的 Vorbis Comment),
+    有标签时走标签(更准),无标签时自动回退客户端扫描
 
 ### 界面与歌词
 - **歌词叠加在封面上**(封面放大模糊作为底色背景,歌词在上)
@@ -178,9 +182,11 @@
     FLAC/OGG 的 Vorbis Comment,复用 `EmbeddedLyricsExtractor` 的反同步/synchsafe 解析思路,
     零音频解码开销
   - `LoudnessNormalizer`:增益按歌曲 key 内存 + SharedPreferences 缓存,切歌零文件 IO;
-    强度可调(25/50/75/100%),无标签的歌中性处理;列表加载后后台低优先级批量预读标签,
-    点歌时缓存已就绪,主线程零 IO,批量写盘一次提交;调试日志用 BuildConfig.DEBUG 控制,
-    正式版零日志开销
+    强度可调(25/50/75/100%);列表加载后后台低优先级批量预读标签,点歌时缓存已就绪,
+    主线程零 IO,批量写盘一次提交;调试日志用 BuildConfig.DEBUG 控制,正式版零日志开销
+  - `LoudnessScanner`:无 ReplayGain 标签的本地歌,后台解码前 30 秒算 RMS 换算等效增益,
+    `rms_` 前缀独立缓存、优先级低于标签;曲库增减自动适应,无需手动扫描;
+    用 API 16 数组式 buffer(getInputBuffers/getOutputBuffers),兼容车机 API 17
   - `MusicService`:播放时应用增益到 `setVolume`;ducking 压低/恢复改为叠加在本曲目标音量上,
     不再写死 1.0;设置里改开关/强度立即对正在播放的歌生效
   - 设置入口"设置 → 音量均衡",支持开关、强度、清除响度缓存
