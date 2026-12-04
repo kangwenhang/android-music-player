@@ -497,9 +497,12 @@ public class MusicAdapter extends RecyclerView.Adapter<MusicAdapter.VH> {
      * 判断歌曲是否匹配当前搜索关键词
      * 只按歌名和歌手匹配,不搜专辑名(避免误匹配)
      *
-     * v6.4.3 新增拼音首字母缩写匹配:纯字母关键词(如 zw)按"开头"命中缩写,
-     * "知我"→zw、"Forever Love"→fl;非纯字母关键词(含汉字/数字/符号)不启用,
-     * 避免误匹配
+     * v6.4.3 新增拼音首字母缩写匹配:纯字母关键词(如 zw)命中缩写。
+     * 【优化】由"开头匹配"改为"包含匹配":
+     *   - 歌名/歌手缩写任意位置命中即可 —— "言和、洛天依"→yhlty,输 lty 也能搜到洛天依;
+     *   - 歌手字段可能是多个艺人用 、/,/& 连接,合作曲目里目标歌手常不在开头,
+     *     仅 startsWith 会漏掉这类歌(用户实测 lty 搜不到洛天依的合唱曲)。
+     * 非纯字母关键词(含汉字/数字/符号)不启用缩写匹配,避免误匹配。
      */
     private boolean matchesFilter(MusicBean b) {
         if (TextUtils.isEmpty(filterKeyword)) {
@@ -510,9 +513,34 @@ public class MusicAdapter extends RecyclerView.Adapter<MusicAdapter.VH> {
             return true;
         }
         if (isAsciiLetters(filterKeyword)) {
-            // 缩写也是小写缓存,直接 startsWith("开头"语义,见需求:ZW → 知我)
-            if (b.getInitials().startsWith(filterKeyword)
-                    || b.getArtistInitials().startsWith(filterKeyword)) {
+            // 缩写也是小写缓存。contains 而非 startsWith:合作艺人/长歌名都能命中
+            // ("言和、洛天依"→yhlty,输 lty / yh / ltyyh 都匹配)。
+            if (b.getInitials().contains(filterKeyword)
+                    || b.getArtistInitials().contains(filterKeyword)) {
+                return true;
+            }
+            // 兜底:歌手字段按常见分隔符拆成多个艺人,逐个算缩写再匹配。
+            // 覆盖"洛天依 × 言和"这类 PinyinUtils.initials 会把间隔符忽略、但
+            // 缩写连写后仍可能因顺序问题漏匹配的情况(分段后可精确命中每段首字母)。
+            if (matchesArtistSegmentInitials(b.getArtist(), filterKeyword)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 歌手字段按常见分隔符拆段,任一段的拼音缩写包含关键词即命中 */
+    private static boolean matchesArtistSegmentInitials(String artist, String kw) {
+        if (artist == null || artist.isEmpty()) {
+            return false;
+        }
+        // 常见多艺人分隔符:顿号、全/半角逗号、&、斜杠、空格、全角乘号 ×、汉字"与"、feat.
+        // 注意:不要把字母 x/X 当分隔符,否则 "Max"/"Xiao" 这类歌手名会被截断。
+        String[] segments = artist.split("[、,，&/\\s×与]+|[fF][eE][aA][tT]\\.?", 0);
+        for (String seg : segments) {
+            if (seg == null || seg.isEmpty()) continue;
+            String ini = PinyinUtils.initials(seg).toLowerCase();
+            if (!ini.isEmpty() && ini.contains(kw)) {
                 return true;
             }
         }

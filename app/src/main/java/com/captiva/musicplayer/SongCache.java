@@ -34,8 +34,13 @@ public class SongCache {
     private final File cacheFile;
     /** 同步锁,防止并发写缓存 */
     private final Object writeLock = new Object();
-    /** 上次保存的歌曲数,避免重复保存相同数据 */
-    private volatile int lastSavedCount = 0;
+    /**
+     * 上次保存的内容指纹(歌曲数 + 每首的 streamId/title/artist)。
+     * 旧实现只比较"歌曲数",歌单首数不变但某首歌的歌手/标题被服务端修正时会跳过保存 ——
+     * 缓存里一直是旧 artist(如空/"未知艺术家"),搜索 lty 就找不到洛天依。
+     * 改用内容指纹:元数据变化也能触发重存;完全相同才跳过 IO。
+     */
+    private volatile String lastSavedFingerprint = null;
 
     /**
      * 按服务器类型取缓存文件名,实现"切服务器即切缓存"。
@@ -116,12 +121,13 @@ public class SongCache {
             return;
         }
         synchronized (writeLock) {
-            // 避免重复保存相同数量(增量加载时数量变化才保存)
-            if (songs.size() == lastSavedCount) {
+            // 内容指纹对比:完全相同才跳过 IO;元数据(歌手/标题)变化也要重存
+            String fp = fingerprint(songs);
+            if (fp.equals(lastSavedFingerprint)) {
                 return;
             }
             doSave(songs);
-            lastSavedCount = songs.size();
+            lastSavedFingerprint = fp;
             // 写穿:保存后立刻把内存缓存刷新为刚写入的内容(不再作废)。
             // 原实现在这里 invalidateMemoryCache(),而"播放自动缓存完成"会触发 save(),
             // 结果紧接着的云端切换就从「2ms 内存命中」退化成「570~590ms 重新解析 JSON」
@@ -238,6 +244,8 @@ public class SongCache {
         List<MusicBean> cached = memList;
         if (cached != null && key.equals(memKey)) {
             lastLoadFromMemory = true;
+            // 内存命中也要同步指纹,避免随后 save 同一份数据时重复写盘
+            lastSavedFingerprint = fingerprint(cached);
             return copyOf(cached);
         }
         lastLoadFromMemory = false;
@@ -280,8 +288,8 @@ public class SongCache {
                 b.setBitRate(obj.optInt("bitRate", 0));
                 list.add(b);
             }
-            // 记录已加载的缓存数量,避免load后立即save相同数据
-            lastSavedCount = list.size();
+            // 记录已加载缓存的内容指纹,避免 load 后立即 save 同一份数据
+            lastSavedFingerprint = fingerprint(list);
             Log.d(TAG, "缓存已加载: " + list.size() + " 首");
             // 存"干净"的一份,并把副本交给调用方:
             // 调用方(buildCloudDrivenList)会就地改写 bean 的 network/data/uri,
@@ -348,8 +356,30 @@ public class SongCache {
             if (cacheFile.exists()) {
                 cacheFile.delete();
             }
-            lastSavedCount = 0;
+            lastSavedFingerprint = null;
             invalidateMemoryCache();
         }
+    }
+
+    /**
+     * 生成歌曲列表内容指纹:数量 + 每首的 streamId/title/artist。
+     * 只取搜索/去重相关的关键字段(不取 data/uri/network —— 那些是本地可用性绑定,
+     * 由 buildCloudDrivenList 每次加载时重算,不该触发缓存重存)。
+     * 用 '\\u0001' 作字段分隔,避免歌名里恰好含普通分隔符造成指纹碰撞。
+     */
+    private static String fingerprint(List<MusicBean> songs) {
+        if (songs == null) return "";
+        StringBuilder sb = new StringBuilder(songs.size() * 24);
+        sb.append(songs.size()).append('\u0002');
+        for (MusicBean b : songs) {
+            if (b == null) {
+                sb.append('\u0003');
+                continue;
+            }
+            sb.append(b.getStreamId()).append('\u0001')
+              .append(b.getTitle()).append('\u0001')
+              .append(b.getArtist()).append('\u0002');
+        }
+        return sb.toString();
     }
 }

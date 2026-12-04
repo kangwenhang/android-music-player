@@ -1075,12 +1075,35 @@ public class MainActivity extends AppCompatActivity {
                 Log.i(TAG, "[FavToggle] 切到收藏模式 localOnlyMode=" + localOnlyMode);
                 if (!localOnlyMode) {
                     // 云端模式:收藏来自服务器,跨设备同步
-                    if (adapter.isCloudFavoritesMode()) {
-                        // 本次会话已经拉过:直接用现有 ID 集合重过滤,**秒开**。
-                        // 以前每次进收藏夹都要 loadCloudFavorites() 走一整轮网络往返
-                        // (飞牛还要翻页),进出几次就是"点了半天没反应"。
-                        // 缓存只在切换本地/云端时作废,不会一直不更新。
-                        Log.i(TAG, "[FavToggle] 复用已缓存的云端收藏集合(秒开)");
+                    // 【优化】只要已连接云端,就优先向服务器拉取最新收藏,
+                    // 避免别的设备新增/取消收藏后本机一直显示旧缓存。缓存仍先用起来
+                    // 保证秒开,网络结果回来后自动覆盖(loadCloudFavorites 内部会重过滤)。
+                    // 未连接(离线/重连中)时才纯用缓存,网络失败 loadCloudFavorites 自带快照兜底。
+                    if (isCloudConnected()) {
+                        // 已有缓存集合:先用它立即渲染一帧,消除"点了半天没反应",
+                        // 同时后台静默拉取云端最新收藏(silent=true:不弹进度/成功提示,
+                        // 失败也保留缓存),结果回来后自动覆盖列表。
+                        if (adapter.isCloudFavoritesMode()) {
+                            Log.i(TAG, "[FavToggle] 已连接云端,先显示缓存收藏 + 后台拉取最新");
+                            adapter.setSearchKeyword(currentSearchQuery);
+                            adapter.filterFavorites(null, true);
+                            updateCount();
+                            updateCloudFavEmptyHint();
+                            rvList.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    updatePlayingHighlight();
+                                }
+                            });
+                            loadCloudFavorites(true);
+                        } else {
+                            // 首次拉取:无缓存可显示,给出进度提示,成功后提示数量
+                            Log.i(TAG, "[FavToggle] 已连接云端,首次拉取收藏");
+                            loadCloudFavorites(false);
+                        }
+                    } else if (adapter.isCloudFavoritesMode()) {
+                        // 未连接云端:复用已缓存的云端收藏集合(秒开,离线兜底)
+                        Log.i(TAG, "[FavToggle] 未连接云端,复用已缓存的云端收藏集合(秒开)");
                         adapter.setSearchKeyword(currentSearchQuery);
                         // 强制通道:模式切换是关键操作,不该被防抖决定成败
                         adapter.filterFavorites(null, true);
@@ -1095,6 +1118,7 @@ public class MainActivity extends AppCompatActivity {
                             }
                         });
                     } else {
+                        // 未连接且无缓存:走 loadCloudFavorites 的离线快照兜底路径
                         loadCloudFavorites(false);
                     }
                 } else {
@@ -1433,6 +1457,19 @@ public class MainActivity extends AppCompatActivity {
 
     // ==================== 收藏夹 ====================
 
+    /**
+     * 云端是否已连接(用于收藏夹"优先拉取云端"的判定)。
+     * 以 ServerStatusMonitor 的心跳状态为准:只有 CONNECTED(绿点)才算连上;
+     * 连接中/重连中/离线都按"未连接"处理,走缓存/快照兜底,避免无谓的网络等待。
+     * statusMonitor 尚未初始化或数据源为空时也算未连接。
+     */
+    private boolean isCloudConnected() {
+        if (localOnlyMode) return false;
+        if (statusMonitor == null) return false;
+        if (MusicDataHolder.getInstance().getMusicSourceApi() == null) return false;
+        return statusMonitor.getStatus() == ServerStatusMonitor.Status.CONNECTED;
+    }
+
     /** 应用收藏过滤:只显示已收藏的歌曲(同时应用搜索关键词) */
     private void applyFavoritesFilter() {
         long t0 = System.currentTimeMillis();
@@ -1587,8 +1624,12 @@ public class MainActivity extends AppCompatActivity {
                             DownloadDiag.log("云端收藏: 用户已退出收藏夹,只更新缓存不动列表");
                             return;
                         }
-                        Toast.makeText(MainActivity.this,
-                                "云端收藏 " + ids.size() + " 首", Toast.LENGTH_SHORT).show();
+                        // silent(后台静默刷新,已有缓存先秒显)时不弹成功提示,避免打扰;
+                        // 首次进入(silent=false)才提示"云端收藏 N 首"让用户知道拉取完成
+                        if (!silent) {
+                            Toast.makeText(MainActivity.this,
+                                    "云端收藏 " + ids.size() + " 首", Toast.LENGTH_SHORT).show();
+                        }
                         // 强制通道:"收藏列表刚拿回来,必须切过去"是关键操作,
                         // 不能被防抖当成重复请求静默跳过
                         adapter.filterFavorites(null, true);
