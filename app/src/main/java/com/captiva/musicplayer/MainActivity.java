@@ -2020,10 +2020,78 @@ public class MainActivity extends AppCompatActivity {
         });
         sd.buttons.addView(btnClear);
 
+        // 临时:图标字形测试入口(看车机哪些字符有字形)
+        Button btnIconTest = createDialogButton("图标测试", false);
+        btnIconTest.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dRef[0].dismiss();
+                showIconTestDialog();
+            }
+        });
+        sd.buttons.addView(btnIconTest);
+
         Button btnClose = createDialogButton("关闭", false);
         btnClose.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) { dRef[0].dismiss(); }
+        });
+        sd.buttons.addView(btnClose);
+
+        showDialogFull(sd.dialog);
+    }
+
+    /**
+     * 临时图标字形测试页:列出候选字符 + Unicode 码位,
+     * 在车机上看哪些有字形(显示)、哪些空白(无字形),用于挑选音量均衡图标。
+     */
+    private void showIconTestDialog() {
+        final SubDialog sd = createSubDialog("?", "图标字形测试");
+        sd.body.addView(createInfoCard(
+                "看下面每行左边的符号:有显示=车机有字形,空白=无字形。\n"
+                + "右边是字符和 Unicode 码位,空白行可据此对应。"));
+
+        // 候选字符:已实测有字形的 + 同区块相邻的 + GB2312 汉字 + 常用符号
+        String[] chars = {
+                "♪", "♩", "♫", "♬", "♭", "♮", "§", "¶", "♠", "♣", "♥", "♦",
+                "☁", "☀", "☂", "☃", "☎", "☕", "☺", "☹",
+                "★", "☆", "●", "○", "■", "□", "▲", "△", "◆", "◇", "※",
+                "→", "←", "↑", "↓", "↗", "↘", "↻", "⇄", "±", "∞", "≈",
+                "衡", "音", "响", "声", "昼", "调", "波", "频", "量", "和"
+        };
+        for (String ch : chars) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(24, 8, 24, 8);
+
+            // 左边:大号字符(看字形)
+            TextView icon = new TextView(this);
+            icon.setText(ch);
+            icon.setTextSize(30);
+            icon.setTextColor(getResources().getColor(R.color.text_primary));
+            icon.setWidth(dp(80));
+
+            // 右边:字符 + 码位说明
+            TextView label = new TextView(this);
+            StringBuilder sb = new StringBuilder();
+            sb.append(ch).append("   U+");
+            if (ch.length() > 0) {
+                sb.append(String.format("%04X", (int) ch.charAt(0)));
+            }
+            label.setText(sb.toString());
+            label.setTextSize(16);
+            label.setTextColor(getResources().getColor(R.color.text_primary));
+
+            row.addView(icon);
+            row.addView(label);
+            sd.body.addView(row);
+        }
+
+        Button btnClose = createDialogButton("关闭", false);
+        btnClose.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { sd.dialog.dismiss(); }
         });
         sd.buttons.addView(btnClose);
 
