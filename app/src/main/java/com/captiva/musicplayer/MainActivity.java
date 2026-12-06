@@ -1888,7 +1888,8 @@ public class MainActivity extends AppCompatActivity {
         // 【2026-10-04 v5.7.369】▭(U+25AD)车机实测无字形(用户截图空白),换 GB2312
         // 一级符号 □(U+25A1);ⓘ(U+24D8)同属非 GB2312 高危字形,预防性换字母 i。
         // 「昼」为 GB2312 一级汉字,字形零风险(◐/☀ 这类符号车机字体未实测)。
-        final String[] itemIcons = {"♪", "☁", "♫", "昼", "▶", "⌛", "↻", "□", "✕", "i"};
+        // 【2026-12-07】♫(U+266B)车机实测无字形(音量均衡行图标空白),换字母 V(Volume),字形零风险。
+        final String[] itemIcons = {"♪", "☁", "V", "昼", "▶", "⌛", "↻", "□", "✕", "i"};
 
         // 自定义 Adapter:图标 + 文字 + 箭头
         ArrayAdapter<String> adapter = new ArrayAdapter<String>(
@@ -1965,7 +1966,7 @@ public class MainActivity extends AppCompatActivity {
             Toast.makeText(this, "音量均衡未初始化", Toast.LENGTH_SHORT).show();
             return;
         }
-        final SubDialog sd = createSubDialog("♫", "音量均衡");
+        final SubDialog sd = createSubDialog("V", "音量均衡");
         final Dialog[] dRef = new Dialog[1];
         dRef[0] = sd.dialog;
 
