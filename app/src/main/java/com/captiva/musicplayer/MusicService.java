@@ -124,11 +124,7 @@ public class MusicService extends Service {
 
     /** 响度统一(切歌忽大忽小):读取 ReplayGain 标签换算播放音量;null=功能未初始化 */
     private LoudnessNormalizer loudnessNormalizer;
-    /** 车速音量补偿(GPS 取速,随车速提高增益);跟随音量均衡开关 */
-    private SpeedVolumeController speedVolume;
-    /** 当前歌曲的响度系数(不含车速),ducking 恢复时以此为基础 */
-    private float loudnessVolume = 1.0f;
-    /** 当前歌曲的最终目标音量 = 响度系数 × 车速补偿,ducking 恢复时还原到这个值 */
+    /** 当前歌曲的目标音量(响度均衡系数),ducking 恢复时还原到这个值而非 1.0 */
     private float currentTargetVolume = 1.0f;
 
     // 主线程 Handler(用于异步歌词加载后更新 UI)
@@ -320,15 +316,6 @@ public class MusicService extends Service {
         // 响度统一:初始化管理器并注册到全局,供设置界面读写开关
         loudnessNormalizer = new LoudnessNormalizer(this);
         MusicDataHolder.getInstance().setLoudnessNormalizer(loudnessNormalizer);
-        // 车速音量补偿:跟随音量均衡开关,车速变化时回调更新播放器音量
-        speedVolume = new SpeedVolumeController(this, loudnessNormalizer);
-        speedVolume.setOnFactorChangedListener(new SpeedVolumeController.OnFactorChangedListener() {
-            @Override
-            public void onFactorChanged(float factor) {
-                applyVolumeNow();
-            }
-        });
-        speedVolume.syncEnabled();
         // 恢复上次播放模式
         NavidromeConfig config = new NavidromeConfig(this);
         // 一次性迁移:旧的"播放时自动缓存=关"重置为开(与 MainActivity 幂等,双保险)
@@ -503,43 +490,21 @@ public class MusicService extends Service {
     }
 
     /**
-     * 重算最终目标音量 = 响度系数 × 车速补偿。
-     * 响度系数来自 ReplayGain/扫描值(切歌或设置变化时更新),车速系数实时变动。
+     * 立即把当前响度均衡设置应用到正在播放的歌(设置界面改开关后调用,
+     * 无需切歌即可听到效果)。ducking 期间不覆盖压低音量。
      */
-    private void recomputeTargetVolume() {
-        float speedFactor = (speedVolume != null) ? speedVolume.getFactor() : 1.0f;
-        currentTargetVolume = loudnessVolume * speedFactor;
-        if (currentTargetVolume > 1.0f) currentTargetVolume = 1.0f;
-        if (currentTargetVolume < 0f) currentTargetVolume = 0f;
-    }
-
-    /**
-     * 把 currentTargetVolume 应用到播放器。ducking 期间不覆盖压低音量。
-     */
-    private void applyVolumeNow() {
+    public void applyLoudnessNow() {
         if (player == null || !isPrepared || ducked) {
             return;
         }
-        recomputeTargetVolume();
+        MusicBean bean = getCurrentMusic();
+        currentTargetVolume = (loudnessNormalizer != null)
+                ? loudnessNormalizer.getVolume(bean) : 1.0f;
         try {
             player.setVolume(currentTargetVolume, currentTargetVolume);
         } catch (Exception e) {
-            Log.w(TAG, "applyVolumeNow failed", e);
+            Log.w(TAG, "applyLoudnessNow failed", e);
         }
-    }
-
-    /**
-     * 响度均衡开关/设置变化后调用(设置界面改开关后),无需切歌即可生效。
-     * 同时联动车速补偿的监听开关。ducking 期间不覆盖压低音量。
-     */
-    public void applyLoudnessNow() {
-        if (speedVolume != null) {
-            speedVolume.syncEnabled();   // 开关关了停 GPS,开了启动
-        }
-        MusicBean bean = getCurrentMusic();
-        loudnessVolume = (loudnessNormalizer != null)
-                ? loudnessNormalizer.getVolume(bean) : 1.0f;
-        applyVolumeNow();
     }
 
     public boolean isPlaying() {
@@ -1420,12 +1385,10 @@ public class MusicService extends Service {
                         }
                         // 请求音频焦点(导航播报时系统才能压低音乐音量)
                         requestAudioFocus();
-                        // 响度统一:算出本曲的响度系数(读 ReplayGain 标签/扫描值,
+                        // 响度统一:算出本曲的目标音量并应用(读 ReplayGain 标签,
                         // 只压不抬;未开功能/无标签时返回 1.0,不影响原播放)
-                        loudnessVolume = (loudnessNormalizer != null)
+                        currentTargetVolume = (loudnessNormalizer != null)
                                 ? loudnessNormalizer.getVolume(currentBean) : 1.0f;
-                        // 最终音量 = 响度系数 × 车速补偿
-                        recomputeTargetVolume();
                         mp.setVolume(currentTargetVolume, currentTargetVolume);
                         ducked = false;   // 新歌开始,清掉上一首遗留的 ducking 状态
                         mp.start();
@@ -2341,10 +2304,6 @@ public class MusicService extends Service {
         // 停止音量均衡的后台预读线程,避免泄漏
         if (loudnessNormalizer != null) {
             loudnessNormalizer.shutdown();
-        }
-        // 停止车速 GPS 监听,避免泄漏
-        if (speedVolume != null) {
-            speedVolume.stop();
         }
         // 取消所有未完成的歌词加载任务,避免Service销毁后线程继续运行
         lyricsExecutor.shutdownNow();
