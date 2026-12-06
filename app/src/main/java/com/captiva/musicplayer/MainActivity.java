@@ -1887,9 +1887,9 @@ public class MainActivity extends AppCompatActivity {
         // 区块(1F3xx+),📡⏱🔄📐🗑 这类全显示空白;☁⌛↻✕ 为车机实测有字形。
         // 【2026-10-04 v5.7.369】▭(U+25AD)车机实测无字形(用户截图空白),换 GB2312
         // 一级符号 □(U+25A1);ⓘ(U+24D8)同属非 GB2312 高危字形,预防性换字母 i。
-        // 「昼」为 GB2312 一级汉字,字形零风险(◐/☀ 这类符号车机字体未实测)。
-        // 【2026-12-07】♫(U+266B)车机实测无字形(音量均衡行图标空白),换字母 V(Volume),字形零风险。
-        final String[] itemIcons = {"♪", "☁", "V", "昼", "▶", "⌛", "↻", "□", "✕", "i"};
+        // 【2026-12-07 车机实测字形】☀(U+2600)有字形 → 界面主题;♩(U+2669)有字形 → 音量均衡;
+        // ♫(U+266B)无字形(空白)。 Previously「昼」是保守方案,现按实测换 ☀。
+        final String[] itemIcons = {"♪", "☁", "♩", "☀", "▶", "⌛", "↻", "□", "✕", "i"};
 
         // 自定义 Adapter:图标 + 文字 + 箭头
         ArrayAdapter<String> adapter = new ArrayAdapter<String>(
@@ -1966,7 +1966,7 @@ public class MainActivity extends AppCompatActivity {
             Toast.makeText(this, "音量均衡未初始化", Toast.LENGTH_SHORT).show();
             return;
         }
-        final SubDialog sd = createSubDialog("V", "音量均衡");
+        final SubDialog sd = createSubDialog("♩", "音量均衡");
         final Dialog[] dRef = new Dialog[1];
         dRef[0] = sd.dialog;
 
@@ -2020,17 +2020,6 @@ public class MainActivity extends AppCompatActivity {
         });
         sd.buttons.addView(btnClear);
 
-        // 临时:图标字形测试入口(看车机哪些字符有字形)
-        Button btnIconTest = createDialogButton("图标测试", false);
-        btnIconTest.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                dRef[0].dismiss();
-                showIconTestDialog();
-            }
-        });
-        sd.buttons.addView(btnIconTest);
-
         Button btnClose = createDialogButton("关闭", false);
         btnClose.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -2046,7 +2035,7 @@ public class MainActivity extends AppCompatActivity {
      * 在车机上看哪些有字形(显示)、哪些空白(无字形),用于挑选音量均衡图标。
      */
     private void showIconTestDialog() {
-        final SubDialog sd = createSubDialog("?", "图标字形测试");
+        final SubDialog sd = createSubDialog("♩", "图标字形测试");
         sd.body.addView(createInfoCard(
                 "看下面每行左边的符号:有显示=车机有字形,空白=无字形。\n"
                 + "右边是字符和 Unicode 码位,空白行可据此对应。"));
@@ -2840,12 +2829,23 @@ public class MainActivity extends AppCompatActivity {
                 startActivity(new Intent(MainActivity.this, UpdateActivity.class));
             }
         });
+        // 临时:图标字形测试入口(看车机哪些字符有字形)
+        Button btnIconTest = createDialogButton("图标测试", false);
+        btnIconTest.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dRef[0].dismiss();
+                showIconTestDialog();
+            }
+        });
+
         Button btnClose = createDialogButton("关闭", false);
         btnClose.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) { dRef[0].dismiss(); }
         });
         sd.buttons.addView(btnUpdate);
+        sd.buttons.addView(btnIconTest);
         sd.buttons.addView(btnClose);
 
         showDialogFull(sd.dialog);
