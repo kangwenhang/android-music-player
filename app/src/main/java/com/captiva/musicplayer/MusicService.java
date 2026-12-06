@@ -124,6 +124,8 @@ public class MusicService extends Service {
 
     /** 响度统一(切歌忽大忽小):读取 ReplayGain 标签换算播放音量;null=功能未初始化 */
     private LoudnessNormalizer loudnessNormalizer;
+    /** 音量增强:挂系统 LoudnessEnhancer effect 突破 setVolume 1.0 上限(不支持则降级) */
+    private LoudnessBoost loudnessBoost;
     /** 当前歌曲的目标音量(响度均衡系数),ducking 恢复时还原到这个值而非 1.0 */
     private float currentTargetVolume = 1.0f;
 
@@ -316,6 +318,8 @@ public class MusicService extends Service {
         // 响度统一:初始化管理器并注册到全局,供设置界面读写开关
         loudnessNormalizer = new LoudnessNormalizer(this);
         MusicDataHolder.getInstance().setLoudnessNormalizer(loudnessNormalizer);
+        // 音量增强:系统 LoudnessEnhancer effect(API 17 用基类+UUID+反射,不支持则降级)
+        loudnessBoost = new LoudnessBoost();
         // 恢复上次播放模式
         NavidromeConfig config = new NavidromeConfig(this);
         // 一次性迁移:旧的"播放时自动缓存=关"重置为开(与 MainActivity 幂等,双保险)
@@ -494,6 +498,18 @@ public class MusicService extends Service {
      * 无需切歌即可听到效果)。ducking 期间不覆盖压低音量。
      */
     public void applyLoudnessNow() {
+        // 音量增强 effect 随开关启用/停用(放在早退之前,没播放时改开关也能联动)
+        if (loudnessBoost != null && loudnessNormalizer != null) {
+            boolean on = loudnessNormalizer.isEnabled();
+            if (on && player != null && !loudnessBoost.isSupported()) {
+                // 用户刚开启且 effect 还没绑过:用当前 session 补挂一次
+                try {
+                    loudnessBoost.attach(player.getAudioSessionId());
+                } catch (Exception ignored) {
+                }
+            }
+            loudnessBoost.setEnabled(on && loudnessBoost.isSupported());
+        }
         if (player == null || !isPrepared || ducked) {
             return;
         }
@@ -1380,6 +1396,12 @@ public class MusicService extends Service {
                             equalizerManager.init(sessionId);
                             // 切歌时应用单曲绑定的EQ(有绑定则用绑定的预设,无则恢复全局设置)
                             equalizerManager.applySongEq(currentBean);
+                            // 音量增强:绑定当前 audioSession 挂 LoudnessEnhancer;
+                            // 只在音量均衡开关开启时挂,不支持则静默降级
+                            if (loudnessBoost != null && loudnessNormalizer != null
+                                    && loudnessNormalizer.isEnabled()) {
+                                loudnessBoost.attach(sessionId);
+                            }
                         } catch (Exception e) {
                             Log.w(TAG, "equalizer init failed", e);
                         }
@@ -2304,6 +2326,10 @@ public class MusicService extends Service {
         // 停止音量均衡的后台预读线程,避免泄漏
         if (loudnessNormalizer != null) {
             loudnessNormalizer.shutdown();
+        }
+        // 释放音量增强 effect
+        if (loudnessBoost != null) {
+            loudnessBoost.release();
         }
         // 取消所有未完成的歌词加载任务,避免Service销毁后线程继续运行
         lyricsExecutor.shutdownNow();

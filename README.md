@@ -191,6 +191,11 @@
   是否跳过保存,服务端把某首歌的歌手/标题从空值修正后首数不变,缓存一直是旧数据
   (搜索自然找不到)。现改用内容指纹(数量 + 每首 streamId/title/artist),元数据变化
   也能触发重存,完全相同才跳过 IO
+- **音量增强(突破 1.0 上限)**:`LoudnessBoost` 直接挂系统 LoudnessEnhancer effect
+  (API 17 无 Java 类,用 `AudioEffect` 基类 + AOSP UUID + 反射调隐藏的 `setParameter`),
+  +3dB 放大且系统自带 DRC 防削顶;effect 跑在 audioflinger native 层,App 零持续开销。
+  仅当车机 ROM 带 `libldnhncr.so` 时生效(标准 AOSP 4.2.2 没有,部分厂商 backport 过),
+  不支持则静默降级到"只压不抬";跟随音量均衡开关,不新增配置项
 
 ### v7.4 更新内容(正式版)
 
