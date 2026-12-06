@@ -1,34 +1,31 @@
 package com.captiva.musicplayer;
 
-import android.media.audiofx.AudioEffect;
 import android.util.Log;
 
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.util.UUID;
 
 /**
- * 音量增强(突破 setVolume 的 1.0 上限):直接挂系统 LoudnessEnhancer effect。
+ * 音量增强(突破 setVolume 的 1.0 上限):反射挂系统 LoudnessEnhancer effect。
  *
- * 【为什么不用 android.media.audiofx.LoudnessEnhancer 类】
- * 那个类从 API 19 才有,我们是 API 17(minSdk 17),编译不过。
- * 但它继承的 AudioEffect 基类从 API 9 就有,且基类有公开构造函数
- * AudioEffect(UUID type, UUID uuid, int priority, int audioSession)。
+ * 【为什么全用反射】
+ * android.media.audiofx.LoudnessEnhancer 类从 API 19 才有(我们 minSdk 17)。
+ * 它的父类 AudioEffect 虽有公开构造函数 AudioEffect(UUID,UUID,int,int),
+ * 但该构造函数在 compileSdk 30 被 @hide(实测 CI 编译报 cannot be applied to given types),
+ * setParameter(int,int) 同样是 @hide。所以构造、设参、开关全部走反射,
+ * 编译期零依赖隐藏 API,运行期兼容 API 17。
  *
  * 【UUID(来自 AOSP,2013 年 4.4 引入)】
  * type = fe3199be-aed0-413f-87bb-11260eb63cf1
  * uuid = fa415329-2034-4bea-b5dc-5b381c8d1e2c
- * 增益参数 PARAM_TARGET_GAIN_MB = 0,单位 mB(100mB=1dB)。
- * setTargetGain 内部就是 setParameter(0, gainmB),但 setParameter(int,int) 是
- * @hide 方法,编译时不可见 —— 这里用反射调用,API 17 运行时可用。
+ * 增益参数 PARAM_TARGET_GAIN_MB = 0,单位 mB(100mB=1dB),+3dB=300mB。
+ * LoudnessEnhancer.setTargetGain(int) 内部就是 setParameter(0, gainmB)。
  *
- * 【可用性】
- * 标准 AOSP 4.2.2 不带 libldnhncr.so(effect 库 2013-09 才进 AOSP 4.4 分支),
- * 但部分厂商 4.2.2 ROM 从 4.4 backport 过。构造失败即静默降级(supported=false),
- * 音量均衡回退到现有"只压不抬"方案,零影响。
- *
- * 【性能】
- * effect 挂在系统 audioflinger,native C++ 处理,App 只在构造函数设一次增益,
- * 运行期零 App CPU 开销。
+ * 【可用性 / 性能】
+ * 标准 AOSP 4.2.2 不带 libldnhncr.so(2013-09 才进 AOSP),部分厂商 ROM backport 过。
+ * 任何一步失败都静默降级(supported=false),音量均衡回退"只压不抬",零影响。
+ * effect 跑在 audioflinger native 层,App 只在构造时设一次参数,零持续 CPU 开销。
  */
 public class LoudnessBoost {
 
@@ -36,11 +33,14 @@ public class LoudnessBoost {
 
     private static final String TYPE_UUID = "fe3199be-aed0-413f-87bb-11260eb63cf1";
     private static final String EFFECT_UUID = "fa415329-2034-4bea-b5dc-5b381c8d1e2c";
-    /** 目标增益 mB:+3dB = 300mB。放大同时由系统 DRC 防削顶。 */
+    /** 目标增益 mB:+3dB = 300mB,系统自带 DRC 防削顶 */
     private static final int TARGET_GAIN_MB = 300;
 
-    private AudioEffect effect;
+    /** effect 实例(运行时是 android.media.audiofx.AudioEffect,编译期不引用) */
+    private Object effect;
     private Method setParameterMethod;
+    private Method setEnabledMethod;
+    private Method releaseMethod;
     private boolean supported = false;
     private int boundSession = -1;
 
@@ -54,24 +54,23 @@ public class LoudnessBoost {
             return;
         }
         try {
-            effect = new AudioEffect(UUID.fromString(TYPE_UUID), UUID.fromString(EFFECT_UUID),
+            Class<?> audioEffectClass = Class.forName("android.media.audiofx.AudioEffect");
+            Constructor<?> ctor = audioEffectClass.getConstructor(
+                    UUID.class, UUID.class, int.class, int.class);
+            effect = ctor.newInstance(UUID.fromString(TYPE_UUID), UUID.fromString(EFFECT_UUID),
                     0, audioSession);
-            // 反射调用隐藏的 setParameter(int, int)
-            try {
-                setParameterMethod = AudioEffect.class.getMethod("setParameter", int.class, int.class);
-            } catch (NoSuchMethodException e) {
-                // 某些 ROM 上方法签名不同,尝试 getDeclaredMethod
-                setParameterMethod = AudioEffect.class.getDeclaredMethod("setParameter",
-                        int.class, int.class);
-                setParameterMethod.setAccessible(true);
-            }
-            int rc = ((Integer) setParameterMethod.invoke(effect, 0, TARGET_GAIN_MB)).intValue();
-            if (rc != AudioEffect.SUCCESS) {
+
+            setParameterMethod = audioEffectClass.getMethod("setParameter", int.class, int.class);
+            setEnabledMethod = audioEffectClass.getMethod("setEnabled", boolean.class);
+            releaseMethod = audioEffectClass.getMethod("release");
+
+            Object rc = setParameterMethod.invoke(effect, 0, TARGET_GAIN_MB);
+            if (!(rc instanceof Integer) || ((Integer) rc).intValue() != 0) {
                 Log.w(TAG, "setParameter 返回 " + rc + ",effect 不可用");
                 release();
                 return;
             }
-            effect.setEnabled(true);
+            setEnabledMethod.invoke(effect, true);
             supported = true;
             boundSession = audioSession;
             if (BuildConfig.DEBUG) {
@@ -87,13 +86,13 @@ public class LoudnessBoost {
         }
     }
 
-    /** 音量均衡开关关闭时停用 effect(不释放,便于再次开启) */
+    /** 音量均衡开关关闭时停用 effect */
     public void setEnabled(boolean on) {
-        if (effect == null) {
+        if (!supported || effect == null || setEnabledMethod == null) {
             return;
         }
         try {
-            effect.setEnabled(on);
+            setEnabledMethod.invoke(effect, on);
         } catch (Exception ignored) {
         }
     }
@@ -108,15 +107,20 @@ public class LoudnessBoost {
 
     /** 释放 effect */
     public void release() {
-        if (effect != null) {
+        if (effect != null && releaseMethod != null) {
             try {
-                effect.setEnabled(false);
-                effect.release();
+                setEnabledMethod.invoke(effect, false);
             } catch (Exception ignored) {
             }
-            effect = null;
+            try {
+                releaseMethod.invoke(effect);
+            } catch (Exception ignored) {
+            }
         }
+        effect = null;
         setParameterMethod = null;
+        setEnabledMethod = null;
+        releaseMethod = null;
         supported = false;
         boundSession = -1;
     }
