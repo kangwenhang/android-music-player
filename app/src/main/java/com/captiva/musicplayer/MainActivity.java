@@ -2037,44 +2037,77 @@ public class MainActivity extends AppCompatActivity {
     private void showIconTestDialog() {
         final SubDialog sd = createSubDialog("♩", "图标字形测试");
         sd.body.addView(createInfoCard(
-                "看下面每行左边的符号:有显示=车机有字形,空白=无字形。\n"
-                + "右边是字符和 Unicode 码位,空白行可据此对应。"));
+                "每行左边符号:有显示=车机有字形,空白=无字形。列表可上下滚动,共 "
+                        + "一百多个字符,按区块分组。"));
 
-        // 候选字符:已实测有字形的 + 同区块相邻的 + GB2312 汉字 + 常用符号
-        String[] chars = {
-                "♪", "♩", "♫", "♬", "♭", "♮", "§", "¶", "♠", "♣", "♥", "♦",
-                "☁", "☀", "☂", "☃", "☎", "☕", "☺", "☹",
-                "★", "☆", "●", "○", "■", "□", "▲", "△", "◆", "◇", "※",
-                "→", "←", "↑", "↓", "↗", "↘", "↻", "⇄", "±", "∞", "≈",
-                "衡", "音", "响", "声", "昼", "调", "波", "频", "量", "和"
+        // 分组列出:覆盖 U+2600~U+27BF 杂项/杂项图形符号区 + GB2312 符号/汉字
+        String[][] groups = {
+            {"已实测有字形(参考)"},
+            {"♪", "☁", "☀", "▶", "⌛", "↻", "□", "✕"},
+            {"音符区 U+2669~"},
+            {"♩", "♪", "♫", "♬", "♭", "♮", "♯"},
+            {"天气/杂项 U+2600~"},
+            {"☀", "☁", "☂", "☃", "☄", "☎", "☕", "☘", "☜", "☞", "☝", "☠",
+             "☹", "☺", "☻", "♛", "♕", "♖", "♘", "♙", "♚", "♔", "♜", "♞", "♟"},
+            {"扑克/星号 U+2660~"},
+            {"♠", "♡", "♢", "♣", "♤", "♥", "♦", "♧", "♨", "♻", "♂", "♀", "⚕", "⚖", "⚗",
+             "⚘", "⚙", "⚛", "⚜", "⚡", "⚰", "⚱", "⚔", "⚑", "⚡", "⛄", "⛅", "҈", "☎"},
+            {"几何/星号 U+25A0~"},
+            {"■", "□", "▲", "△", "▼", "▽", "◆", "◇", "○", "●", "◐", "◑", "◒", "◓",
+             "★", "☆", "✦", "✧", "✩", "✪", "✫", "✬", "✭", "✮", "✯", "✰", "✱", "✲", "✳"},
+            {"箭头/数学 U+2190~"},
+            {"←", "↑", "→", "↓", "↔", "↕", "↖", "↗", "↘", "↙", "↚", "↛", "↜", "↝",
+             "↞", "↟", "↠", "↡", "↢", "↣", "↤", "↥", "↦", "↧", "↨", "↩", "↪", "↫", "↬",
+             "↭", "↮", "↯", "↰", "↱", "↲", "↳", "↴", "↶", "↷", "↸", "↹", "↺", "↻", "↼"},
+            {"✂✆✇区 U+2700~"},
+            {"✁", "✂", "✃", "✄", "✆", "✇", "✈", "✉", "✌", "✍", "✎", "✏", "✐", "✑", "✒",
+             "✓", "✔", "✕", "✖", "✗", "✘", "✙", "✚", "✛", "✜", "✝", "✞", "✟", "✠", "✡",
+             "✢", "✣", "✤", "✥", "✦", "✧", "✨", "✩", "✫", "✬", "✭", "✮", "✯", "✰"},
+            {"GB2312 符号"},
+            {"※", "§", "¶", "№", "☆", "★", "○", "●", "◎", "◇", "◆", "□", "■", "△", "▲",
+             "▽", "▼", "◇", "—", "…", "·", "‰", "℃", "℉", "±", "×", "÷", "∞", "≈", "≡", "≠"},
+            {"GB2312 汉字候选"},
+            {"衡", "音", "响", "声", "昼", "调", "波", "频", "量", "和", "乐", "曲", "歌",
+             "琴", "鼓", "铃", "钟", "播", "放", "收", "声", "静", "鸣", "韵", "谱", "弦"}
         };
-        for (String ch : chars) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(24, 8, 24, 8);
 
-            // 左边:大号字符(看字形)
-            TextView icon = new TextView(this);
-            icon.setText(ch);
-            icon.setTextSize(30);
-            icon.setTextColor(getResources().getColor(R.color.text_primary));
-            icon.setWidth(dp(80));
+        for (String[] group : groups) {
+            // 组标题
+            TextView groupTitle = new TextView(this);
+            groupTitle.setText("—— " + group[0] + " ——");
+            groupTitle.setTextSize(15);
+            groupTitle.setTextColor(getResources().getColor(R.color.accent));
+            groupTitle.setPadding(24, dp(14), 24, dp(2));
+            sd.body.addView(groupTitle);
 
-            // 右边:字符 + 码位说明
-            TextView label = new TextView(this);
-            StringBuilder sb = new StringBuilder();
-            sb.append(ch).append("   U+");
-            if (ch.length() > 0) {
-                sb.append(String.format("%04X", (int) ch.charAt(0)));
+            // 组内字符(跳过第 0 个标题元素)
+            for (int i = 1; i < group.length; i++) {
+                String ch = group[i];
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(24, 4, 24, 4);
+
+                TextView icon = new TextView(this);
+                icon.setText(ch);
+                icon.setTextSize(26);
+                icon.setTextColor(getResources().getColor(R.color.text_primary));
+                icon.setWidth(dp(72));
+
+                TextView label = new TextView(this);
+                StringBuilder sb = new StringBuilder();
+                sb.append(ch).append("  U+");
+                if (ch.length() > 0) {
+                    sb.append(String.format("%04X", (int) ch.charAt(0)));
+                }
+                label.setText(sb.toString());
+                label.setTextSize(15);
+                label.setTextColor(getResources().getColor(R.color.text_primary));
+
+                row.addView(icon);
+                row.addView(label);
+                sd.body.addView(row);
             }
-            label.setText(sb.toString());
-            label.setTextSize(16);
-            label.setTextColor(getResources().getColor(R.color.text_primary));
-
-            row.addView(icon);
-            row.addView(label);
-            sd.body.addView(row);
         }
 
         Button btnClose = createDialogButton("关闭", false);
