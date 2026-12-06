@@ -1974,6 +1974,10 @@ public class MainActivity extends AppCompatActivity {
                 + "读取歌曲里的 ReplayGain 响度标签,只压低过响的歌(不会放大导致破音)。\n"
                 + "曲库可用 foobar2000 等工具批量写入 ReplayGain 标签;无标签的歌保持原音量。"));
 
+        // 音量增强(突破 1.0 上限)支持状态 —— 车机 ROM 是否带该音效,如实显示
+        String boostStatus = LoudnessBoost.probeSupport();
+        sd.body.addView(createInfoCard("音量增强(放大): " + boostStatus));
+
         // ---------- 开关 ----------
         final String[] onOff = {"开启", "关闭"};
         final boolean[] onOffVal = {true, false};

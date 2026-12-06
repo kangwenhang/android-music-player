@@ -105,6 +105,43 @@ public class LoudnessBoost {
         return boundSession;
     }
 
+    /**
+     * 探测系统是否带 LoudnessEnhancer effect(不依赖正在播放,随时可查)。
+     * 用公开的 AudioEffect.getEffectDescriptors() 列系统 effect,按 type/uuid 匹配。
+     *
+     * @return 可读状态:"支持(厂商已适配)" / "不支持( ROM 无此音效,将只压不抬)" / "探测失败"
+     */
+    public static String probeSupport() {
+        try {
+            Class<?> audioEffectClass = Class.forName("android.media.audiofx.AudioEffect");
+            Method getDescriptors = audioEffectClass.getMethod("getEffectDescriptors");
+            Object[] descriptors = (Object[]) getDescriptors.invoke(null);
+            if (descriptors == null) {
+                return "不支持(系统无音效列表)";
+            }
+            UUID targetType = UUID.fromString(TYPE_UUID);
+            UUID targetUuid = UUID.fromString(EFFECT_UUID);
+            for (Object d : descriptors) {
+                try {
+                    java.lang.reflect.Field typeField = d.getClass().getField("type");
+                    java.lang.reflect.Field uuidField = d.getClass().getField("uuid");
+                    Object typeObj = typeField.get(d);
+                    Object uuidObj = uuidField.get(d);
+                    if (typeObj instanceof UUID && targetType.equals(typeObj)) {
+                        return "支持(系统音效已就绪)";
+                    }
+                    if (uuidObj instanceof UUID && targetUuid.equals(uuidObj)) {
+                        return "支持(系统音效已就绪)";
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            return "不支持(ROM 无此音效,将只压不抬)";
+        } catch (Throwable t) {
+            return "探测失败(" + t.getClass().getSimpleName() + ")";
+        }
+    }
+
     /** 释放 effect */
     public void release() {
         if (effect != null && releaseMethod != null) {
